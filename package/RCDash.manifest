@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+  <name>RCDash</name>
+  <type>App</type>
+  <file>{pluginDir}/RCDash</file>
+  <config>
+    <autoStart>yes</autoStart>
+    <dependencies><pluginAppConnector>
+      <type>Etch</type><id>412</id><asyncCallbacks>yes</asyncCallbacks>
+    </pluginAppConnector></dependencies>
+    <parameters><DescFile>{pluginDir}/RCDash.xml</DescFile></parameters>
+  </config>
+</plugin>

@@ -1,0 +1,5 @@
+{
+    "review": [
+        ["python3", "tools/screen_review.py", "--check", "../../docs/img/rcdash-screen-1.2.1.png"]
+    ]
+}
