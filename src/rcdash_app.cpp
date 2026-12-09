@@ -18,7 +18,7 @@
 #include "nbte_dev.hpp"
 #include "nbte_apps.hpp"
 
-#define RCD_APP_VERSION "1.2.1"
+#define RCD_APP_VERSION "1.2.2"
 
 namespace {
 
