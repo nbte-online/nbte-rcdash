@@ -83,6 +83,9 @@ template <typename R, typename A1, typename A2, typename A3, typename A4> struct
     R (*stub)(void* object, A1 a1);
 };
 typedef Delegate<bool, const Parcel&, void, void, void> ActionDelegate;
+// Car Data Service value: UTF-16 JSON text such as {"RPMSpeed":850}, without the property's name (one stub per
+// property). The first call carries the current state, later ones only changes.
+typedef Delegate<bool, const BasicString<unsigned short>&, void, void, void> CdsDelegate;
 
 // Variant / Map<unsigned, Variant> (ABI from community/ID6Term/src/bmw_rhmi.hpp, car-proven, plus HmiMain3D):
 //   Variant = one pointer to an IObjectContainer { vtable ~D1, ~D0, int type() const, clone() const; T value }.
@@ -203,6 +206,9 @@ public:
     void addHandler(unsigned actionId, const ActionDelegate& handler);              // raAction
     void addHandler(unsigned id, unsigned type, const ActionDelegate& handler);     // state notification, kHandlerFocus / kHandlerShown
     void addHandlerWithMap(unsigned actionId, const MapDelegate& handler);           // raAction args, list row = {1 -> index}
+    // CDS (libAppFramework exports both; names such as "engine.RPMSpeed", "driving.gear"; register ~1.5 s after onInit)
+    void cdsAddPropertyChangedEventHandler(BasicString<char>& property, unsigned id, const CdsDelegate& handler);
+    void cdsRemovePropertyChangedEventHandler(BasicString<char>& property);
     void removeHandler(unsigned actionId);
     void removeHandler(unsigned id, unsigned type);
     void post(Runnable* runnable, unsigned delayMs);
