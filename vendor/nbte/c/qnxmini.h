@@ -102,6 +102,7 @@ char *strrchr(const char *s, int c);
 char *strstr(const char *h, const char *n);
 char *strpbrk(const char *s, const char *accept);
 size_t strspn(const char *s, const char *accept);
+size_t strcspn(const char *s, const char *reject);
 void *memchr(const void *s, int c, size_t n);
 int memcmp(const void *a, const void *b, size_t n);
 void *memcpy(void *d, const void *s, size_t n);
@@ -137,6 +138,11 @@ qm_sighandler signal(int sig, qm_sighandler handler);
 unsigned alarm(unsigned seconds);
 void _exit(int code);
 
+/* <pthread.h> / <unistd.h>: pthread_t is an int on QNX; threads live in libc.so.3 */
+typedef int qm_thread;
+int pthread_create(qm_thread *thread, const void *attr, void *(*start)(void *), void *arg);
+int pipe(int fds[2]);
+
 #ifdef __cplusplus
 }
 #endif
@@ -154,7 +160,9 @@ void _exit(int code);
 #include <time.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <pthread.h>
 
+typedef pthread_t qm_thread;
 #define QM_RTLD_NOW RTLD_NOW
 #define QM_SIGALRM SIGALRM
 

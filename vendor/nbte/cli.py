@@ -30,7 +30,7 @@ TOOLS = {
 WORKSPACE_COMMANDS = {
     "dev": ("tools/dev.py", [], "emulator: check, build, hot deploy, review and test one app"),
     "test": ("tools/test.py", [], "run the host test suites of the workspace"),
-    "deploy": ("installer/nbt_dev.py", ["deploy"], "build and install an app (emulator, or a car with --host)"),
+    "deploy": ("devtools/nbtdev/nbt_dev.py", ["deploy"], "build and install an app (emulator, or a car with --host)"),
     "emu": ("tools/emu.py", [], "emulator: up, down, restart, status"),
     "drive": ("tools/hmi_drive.py", [], "emulator: controller keys and a screenshot"),
 }
