@@ -1,0 +1,14 @@
+{
+  "name": "RCDash",
+  "version": "1.2.2",
+  "sha256": "82868db2111a2bdaf4d58ef4f9700a1d40a61eccc5f7a73a03dae35222750dcd",
+  "bytes": 40137,
+  "files": 6,
+  "released": "2026-12-09",
+  "notes": [
+    "Listed in My Vehicle > Apps (apps_list in nbtapp.ini)"
+  ],
+  "requires": [
+    "apps-menu"
+  ]
+}
