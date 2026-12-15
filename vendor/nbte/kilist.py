@@ -151,7 +151,7 @@ def off(list_id=1):
 
 
 def hudsend_command(messages, program="hudsend", target=KOMBI_NODE, instance=1):
-    """Command line that publishes [(function, payload)] from the head unit: apps/hudsend hosts FBlock 0xCA there
+    """Command line that publishes [(function, payload)] from the head unit: sdk/native/hudsend hosts FBlock 0xCA there
     and sends each message as Status to the cluster node."""
     arguments = ["%x:%x:%x:%s" % (instance, function, OP_STATUS, data.hex()) for function, data in messages]
     return " ".join([program, "-H", "%x@%x" % (FBLOCK, target)] + arguments)

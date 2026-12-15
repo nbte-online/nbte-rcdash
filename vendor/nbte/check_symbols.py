@@ -9,8 +9,8 @@
 Resolution rules (HmiMain3D dlopens the plugin into its own process):
   bmw::*          defined (T/W) in libAppFramework.A.so or libCoreFramework.A.so - the libraries the plugin NEEDs
   C++ runtime     defined in rootfs/lib/libstdc++.so.6 (or another firmware library)
-  libc            libc.so.3 lives in the boot IFS, not in the extracted rootfs: accepted when HmiMain3D or one of
-                  the framework libraries imports the symbol (they share the process, so libc.so.3 provides it),
+  libc            libc.so.3 lives in the boot IFS, not in the extracted rootfs: accepted when a firmware program or
+                  library imports the symbol (every one of them links the same libc.so.3, so it provides it),
                   reported separately
 Exit status 1 when any symbol stays unresolved.
 """
@@ -63,9 +63,26 @@ def demangle(names):
     return dict(zip(names, out)) if len(out) == len(names) else {n: n for n in names}
 
 
+def firmware_imports(rootfs):
+    """Every symbol a firmware ELF (program or library) imports: the libc.so.3 they all link provides it."""
+    imports = set()
+    for folder in ("lib", "usr/lib", "bin", "usr/bin", "sbin", "usr/sbin", "opt/hmi/ID5/bin", "opt/hmi/ID5/lib"):
+        for path in glob.glob(os.path.join(rootfs, folder, "*")):
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            with open(path, "rb") as elf:
+                if elf.read(4) != b"\x7fELF":
+                    continue
+            try:
+                imports |= nm_dynamic(path, True)
+            except RuntimeError:
+                continue
+    return imports
+
+
 class FirmwareIndex:
     """What the firmware offers a plugin: the exports of the framework libraries, of the other libraries, and
-    the libc symbols HmiMain3D itself imports."""
+    the libc symbols the firmware's programs and libraries import."""
 
     def __init__(self, lib_dir):
         rootfs = os.path.abspath(os.path.join(lib_dir, "..", "..", "..", ".."))
@@ -84,9 +101,7 @@ class FirmwareIndex:
                     self.other.setdefault(sym, f"{os.path.basename(path)} ({kind})")
             except RuntimeError:
                 continue
-        self.process_imports = nm_dynamic(os.path.join(rootfs, "opt", "hmi", "ID5", "bin", "HmiMain3D"), True)
-        for name in FRAMEWORK_LIBS:
-            self.process_imports |= nm_dynamic(os.path.join(lib_dir, name), True)
+        self.process_imports = firmware_imports(rootfs)
 
     def resolve(self, sym):
         """(category, where) or (None, reason)."""
@@ -98,8 +113,8 @@ class FirmwareIndex:
         if sym in self.other:
             return "runtime", self.other[sym]
         if sym in self.process_imports:
-            return "libc", "libc.so.3 (imported by HmiMain3D / framework libraries)"
-        return None, "not found in firmware libraries nor in what HmiMain3D and the framework import"
+            return "libc", "libc.so.3 (imported by firmware programs / libraries)"
+        return None, "not found in firmware libraries nor imported by any firmware program or library"
 
 
 def build_probe(work):

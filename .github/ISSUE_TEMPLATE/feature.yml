@@ -1,0 +1,15 @@
+name: Idea or feature request
+description: Something new for the car or the tools
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should it do, and on which screen (iDrive, cluster, HUD, site)?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it helps

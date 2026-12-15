@@ -59,6 +59,14 @@ qnx_exe() {        # OUT SRC...
     for s in "$@" "$SDK_DIR/aeabi.c"; do i=$((i+1)); _qnx_compile "$tmp/o$i.o" "$s"; objs+=("$tmp/o$i.o"); done
     local undef libc_syms=(_init_libc exit) sock_syms=()
     undef=$("$QNX_LLVM_BIN/llvm-nm" -u "${objs[@]}" | awk 'NF==2{print $2} NF==1&&$1!~/:$/{print $1}' | sort -u)
+    # the firmware's libc has no soft-float helpers: a double or float in the code links here and dies at the first
+    # call on the unit (ldd: Unresolved symbol "__aeabi_i2d"); use integer / fixed-point math instead
+    local soft; soft=$(printf '%s\n' $undef | grep -E '^__aeabi_(d|f|[a-z]*2[df]$)' | tr '\n' ' ' || true)
+    if [[ -n "$soft" ]]; then
+        echo "error: $out needs soft-float helpers the unit lacks: $soft" >&2
+        rm -rf "${tmp:?}"
+        return 1
+    fi
     for s in $undef; do
         case " $(echo $QNX_SOCKET_SYMS) " in *" $s "*) sock_syms+=("$s") ;; *) libc_syms+=("$s") ;; esac
     done

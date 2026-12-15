@@ -3,6 +3,10 @@
 //  1. RaceChrono Display (apps/rcdash): the ESP32 is a RaceChrono "DIY" BLE device (Monitor API only). RaceChrono
 //     pushes lap time, delta, best/last lap, sector and speed; the ESP32 turns them into one text line (rcd_line.h)
 //     ~10x a second and sends it over the car Wi-Fi to the head unit: UDP 172.16.224.1:50010 (rcdash-qnx).
+//  3. Internet for the head unit (apps/netlink, path "ESP32 by USB"): the ESP32 joins the phone hotspot and routes
+//     the head unit's IPv4 packets ('P' frames) with NAPT. The head unit is 192.168.7.2 on its tun0, the ESP32 is
+//     192.168.7.1 on a lwIP interface of its own (sl); the Wi-Fi station stays the default route. NetLink (netlink-qnx
+//     slip) sends the hotspot with `wifi`, polls `status` and `scan`.
 //  2. App Installer relay (apps/deck): plugged into a PC by USB, the ESP32 carries NDK1 packets between
 //     deck_client.py (--serial PORT) and the head unit's deck-qnx (UDP 50020) over the car Wi-Fi. NDK1 is
 //     authenticated end to end (pairing approved on the iDrive screen), so the ESP32 holds no keys and can install
@@ -12,7 +16,8 @@
 //
 // USB serial: 921600 8N1, SLIP frames (RFC 1055: END 0xC0, ESC 0xDB, 0xDC/0xDD). Payload, first byte = kind:
 //   'D' + NDK1 datagram     PC -> ESP: to the head unit (port deckport);  ESP -> PC: datagram from the head unit
-//   'C' + text command      PC -> ESP: status | wifi SSID PASS | host IP | deckport N | rcport N | rc on|off | reset
+//   'C' + text command      PC -> ESP: status | wifi SSID PASS | scan | host IP | deckport N | rcport N | rc on|off | reset
+//   'P' + IPv4 packet       both ways: the head unit's traffic (netlink-qnx slip <-> tun0)
 //   'R' + text reply        ESP -> PC: "ok ..." / "err ..."
 //   'L' + RaceChrono line   ESP -> PC: copy of every line sent to the head unit (debug; clients ignore it)
 // Bytes outside frames are ignored on both sides (ROM boot messages).
@@ -26,8 +31,16 @@
 #include <Preferences.h>
 #include "rcd_line.h"
 #include "rcd_monitor.h"
+#include <Network.h>
+extern "C" {
+#include "lwip/netif.h"
+#include "lwip/pbuf.h"
+#include "lwip/tcpip.h"
+#include "lwip/ip4_addr.h"
+#include "lwip/lwip_napt.h"
+}
 
-#define NBT_ESP_VERSION "1.0.2"
+#define NBT_ESP_VERSION "1.1.0"
 #define SERIAL_BAUD 921600
 #define DEFAULT_HOST "172.16.224.1"      // head unit on its own Wi-Fi AP (uap0)
 #define DEFAULT_DECK_PORT 50020
@@ -35,7 +48,9 @@
 #define BLE_NAME "RC DIY NBT"
 #define LIVE_PERIOD_MS 100               // 10 lines/s while RaceChrono is live
 #define IDLE_PERIOD_MS 1000              // 1 line/s "alive, waiting" otherwise
-#define MAX_FRAME 1600                   // NDK1 max 1136 bytes, plus room
+#define MAX_FRAME 1600                   // NDK1 max 1136 bytes, an IPv4 packet 1500, plus room
+#define LINK_MTU 1500
+#define LINK_QUEUE 24                    // packets from lwIP waiting for the serial port
 
 static const uint8_t SLIP_END = 0xC0, SLIP_ESC = 0xDB, SLIP_ESC_END = 0xDC, SLIP_ESC_ESC = 0xDD;
 
@@ -59,6 +74,15 @@ static SemaphoreHandle_t g_lock;         // BLE callbacks run in the NimBLE host
 #define LOCK() xSemaphoreTake(g_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGive(g_lock)
 static volatile bool g_bleConnected;
+static bool g_scanPending;
+
+// ---- the head unit link: a lwIP interface whose wire is the USB serial port --------------------------------------
+struct LinkPkt { uint8_t* data; uint16_t len; };
+static struct netif g_link;
+static QueueHandle_t g_linkQ;
+static bool g_linkUp;
+static int g_napt;
+static volatile uint32_t g_linkTx, g_linkRx, g_linkDrop;
 
 // ---- SLIP out (loop task only) -----------------------------------------------------------------------------------
 static void slipPut(uint8_t b) {
@@ -87,6 +111,86 @@ static void replyRaw(const char* text, size_t n) {
 }
 static void reply(const char* text) { replyRaw(text, strlen(text)); }
 static void reply(const String& text) { replyRaw(text.c_str(), text.length()); }
+
+// lwIP output (tcpip thread): copy the packet and leave it to loop(), which owns the serial port
+static err_t linkOutput(struct netif*, struct pbuf* p, const ip4_addr_t*) {
+    if (p->tot_len > LINK_MTU) { g_linkDrop++; return ERR_OK; }
+    LinkPkt pk;
+    pk.len = p->tot_len;
+    pk.data = (uint8_t*)malloc(pk.len);
+    if (!pk.data) { g_linkDrop++; return ERR_MEM; }
+    pbuf_copy_partial(p, pk.data, pk.len, 0);
+    if (xQueueSend(g_linkQ, &pk, 0) != pdTRUE) { free(pk.data); g_linkDrop++; }
+    return ERR_OK;
+}
+
+static err_t linkInit(struct netif* nif) {
+    nif->name[0] = 's';
+    nif->name[1] = 'l';
+    nif->output = linkOutput;
+    nif->mtu = LINK_MTU;
+    nif->flags = NETIF_FLAG_LINK_UP;
+    return ERR_OK;
+}
+
+static void startLink() {
+    ip4_addr_t ip, mask, gw;
+    IP4_ADDR(&ip, 192, 168, 7, 1);
+    IP4_ADDR(&mask, 255, 255, 255, 252);
+    IP4_ADDR(&gw, 0, 0, 0, 0);
+    g_linkQ = xQueueCreate(LINK_QUEUE, sizeof(LinkPkt));
+    LOCK_TCPIP_CORE();
+    g_linkUp = netif_add(&g_link, &ip, &mask, &gw, NULL, linkInit, tcpip_input) != NULL;
+    if (g_linkUp) {
+        netif_set_up(&g_link);
+        g_napt = ip_napt_enable_netif(&g_link, 1);   // the head unit's packets leave through the station, NATed
+    }
+    UNLOCK_TCPIP_CORE();
+}
+
+static void packetFromHu(const uint8_t* data, size_t n) {
+    if (!g_linkUp || n < 20 || n > LINK_MTU || (data[0] >> 4) != 4) { g_linkDrop++; return; }
+    struct pbuf* p = pbuf_alloc(PBUF_LINK, (u16_t)n, PBUF_RAM);   // headroom: forwarded to Wi-Fi it gets an Ethernet header
+    if (!p) { g_linkDrop++; return; }
+    pbuf_take(p, data, (u16_t)n);
+    if (g_link.input(p, &g_link) != ERR_OK) { pbuf_free(p); g_linkDrop++; return; }
+    g_linkRx++;
+}
+
+static void packetsToHu() {
+    LinkPkt pk;
+    for (int i = 0; i < 8 && g_linkQ && xQueueReceive(g_linkQ, &pk, 0) == pdTRUE; i++) {
+        sendFrame('P', pk.data, pk.len);
+        free(pk.data);
+        g_linkTx++;
+    }
+}
+
+// `scan` answers when the scan is done: "ok scan N: name (rssi) | name (rssi) ..." strongest first
+static void scanTick() {
+    if (!g_scanPending) return;
+    int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return;
+    g_scanPending = false;
+    if (n < 0) { reply("err scan failed"); return; }
+    static char s[380];
+    int len = snprintf(s, sizeof s, "ok scan %d:", (int)n);
+    bool used[64] = {false};
+    int count = n < 64 ? n : 64;
+    for (int k = 0; k < count; k++) {
+        int best = -1;
+        for (int i = 0; i < count; i++)
+            if (!used[i] && (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best))) best = i;
+        used[best] = true;
+        String name = WiFi.SSID(best);
+        if (!name.length()) continue;
+        int add = snprintf(s + len, sizeof s - len, "%s %s (%d)", k ? " |" : "", name.c_str(), (int)WiFi.RSSI(best));
+        if (add < 0 || len + add >= (int)sizeof s) break;
+        len += add;
+    }
+    WiFi.scanDelete();
+    reply(s);
+}
 
 // ---- settings ----------------------------------------------------------------------------------------------------
 static void loadConfig() {
@@ -131,6 +235,11 @@ static void replyStatus() {
                       (unsigned long)g_dropped, g_rcOn ? "on" : "off", (unsigned)g_rcPort,
                       g_bleConnected ? "racechrono" : "advertising", live ? "/live" : "", (unsigned long)g_rcLines, mon,
                       (unsigned long)ESP.getFreeHeap());
+    if (n < (int)sizeof s)
+        n += snprintf(s + n, sizeof s - n, " link=%s napt=%d route=%c%c to_hu=%lu from_hu=%lu link_drop=%lu",
+                      g_linkUp ? "up" : "off", g_napt, netif_default ? netif_default->name[0] : '-',
+                      netif_default ? netif_default->name[1] : '-', (unsigned long)g_linkTx, (unsigned long)g_linkRx,
+                      (unsigned long)g_linkDrop);
     reply(s);
 }
 
@@ -199,6 +308,13 @@ static void command(const uint8_t* data, size_t n) {
         reply(String("ok rc ") + a);
         return;
     }
+    if (cmd == "scan") {
+        if (g_scanPending) { reply("err scan busy"); return; }
+        if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+        g_scanPending = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
+        if (!g_scanPending) reply("err scan failed");
+        return;
+    }
     if (cmd == "reset") {
         g_prefs.begin("nbtesp", false); g_prefs.clear(); g_prefs.end();
         loadConfig();
@@ -222,6 +338,7 @@ static void frameDone() {
     if (g_rxOverflow) g_dropped++;
     else if (g_rxLen > 0 && g_rx[0] == 'D') datagramToHu(g_rx + 1, g_rxLen - 1);
     else if (g_rxLen > 0 && g_rx[0] == 'C') command(g_rx + 1, g_rxLen - 1);
+    else if (g_rxLen > 0 && g_rx[0] == 'P') packetFromHu(g_rx + 1, g_rxLen - 1);
     g_rxLen = 0; g_rxEsc = false; g_rxOverflow = false;
 }
 
@@ -335,6 +452,8 @@ void setup() {
     Serial.setRxBufferSize(4096);
     Serial.begin(SERIAL_BAUD);
     loadConfig();
+    Network.begin();                      // the lwIP core, also when no Wi-Fi is set yet
+    startLink();
     startWifi();
     startBle();
 }
@@ -345,6 +464,8 @@ void loop() {
     if (up && !g_udpOpen) g_udpOpen = g_deckUdp.begin(0) && g_rcUdp.begin(0);
     if (!up && g_udpOpen) { g_deckUdp.stop(); g_rcUdp.stop(); g_udpOpen = false; }
     udpIn();
+    packetsToHu();
+    scanTick();
     raceChronoTick(millis());
     delay(2);
 }

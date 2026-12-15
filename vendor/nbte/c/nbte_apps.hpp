@@ -22,7 +22,19 @@
  *        nbte::ListedApp rows[24];
  *        unsigned n = nbte::listApps(rows, 24);   // installed apps with apps_list, "first" ones on top, then by title
  *
- * The name is the plugin folder name; the library is looked up in the folders the HMI loads plugins from. */
+ * The name is the plugin folder name; the library is looked up in the folders the HMI loads plugins from.
+ *
+ * A card of its own on the home screen (App Installer >= 1.7.0 builds the cards past the stock six from these):
+ *   one line per pad the app offers for a card, in its nbtapp.ini:
+ *        card=<card>|<pad id>|<variant name>[|<file>:<key>]
+ *        card=Weather|950|Weather|/dev/shmem/weather/current.txt:place
+ *        card=Weather|951|Weather (picture)|/dev/shmem/weather/current.txt:place
+ *   <card> names the card (its title and its group in Contents of main menu; apps may share one card), <pad id> is a
+ *   <pad> of the app's XML (registered as for the ConnectedDrive tile, see nbte_pad.hpp), <variant name> the row in
+ *   Contents of main menu. The optional <file>:<key> gives a live title: the value of key=... in that text file
+ *   when it is there and not empty (the weather card shows the city). A press on the card opens the app (openApp).
+ *        nbte::CardDecl cards[16];
+ *        unsigned n = nbte::listCards(cards, 16);   // by plugin folder name, then line order */
 #ifndef NBTE_APPS_HPP
 #define NBTE_APPS_HPP
 
@@ -57,17 +69,25 @@ inline bool appInstalled(const char* name) {
     return appLibrary(name, path, sizeof path);
 }
 
-/* Shows the main screen of another app. Call it on the HMI thread (an action handler is one). */
-inline bool openApp(const char* name) {
+/* An exported symbol of another installed app's plugin, or 0 when the app or the symbol is not there. */
+inline void* appSymbol(const char* name, const char* symbol) {
     char path[160];
-    if (!appLibrary(name, path, sizeof path)) return false;
+    if (!appLibrary(name, path, sizeof path)) return 0;
     void* library = dlopen(path, QM_RTLD_NOW);   // the HMI has it loaded: this returns the same library
-    if (!library) return false;
-    void (*open)() = reinterpret_cast<void (*)()>(dlsym(library, NBTE_OPEN_SCREEN_SYMBOL));
-    if (!open) return false;
-    open();
+    return library ? dlsym(library, symbol) : 0;
+}
+
+/* Calls `extern "C" void symbol()` of another installed app; false when the app or the symbol is not there. Call it
+ * on the HMI thread (an action handler is one). */
+inline bool callApp(const char* name, const char* symbol) {
+    void (*call)() = reinterpret_cast<void (*)()>(appSymbol(name, symbol));
+    if (!call) return false;
+    call();
     return true;
 }
+
+/* Shows the main screen of another app (its NBTE_OPEN_SCREEN). */
+inline bool openApp(const char* name) { return callApp(name, NBTE_OPEN_SCREEN_SYMBOL); }
 
 /* One row of the "Apps" list: the plugin folder name (for openApp) and the title from its nbtapp.ini. */
 struct ListedApp {
@@ -149,6 +169,105 @@ inline unsigned listApps(ListedApp* rows, unsigned max, const char* const* roots
             ListedApp t = rows[j]; rows[j] = rows[j - 1]; rows[j - 1] = t;
         }
     return count;
+}
+
+/* One card=... line of an installed app's nbtapp.ini (see the top of this file). */
+struct CardDecl {
+    char plugin[32];    // the app folder: opened by a press on the card
+    char card[24];      // card name: title and group in Contents of main menu
+    char variant[32];   // row in Contents of main menu
+    char titleFile[128];   // live title source, "" = none
+    char titleKey[16];
+    unsigned pad;       // <pad id> in the app's XML
+};
+
+/* Copies the next '|' field of `p` (spaces around it trimmed) into out; returns the text after the field. */
+inline const char* cardField(const char* p, const char* end, char* out, size_t size) {
+    while (p < end && *p == ' ') p++;
+    const char* stop = p;
+    while (stop < end && *stop != '|') stop++;
+    size_t n = (size_t)(stop - p);
+    while (n && (p[n - 1] == ' ' || p[n - 1] == '\r')) n--;
+    if (n >= size) n = size - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return stop < end ? stop + 1 : stop;
+}
+
+/* Parses one "card=" value (line..end) into decl; false when a required field is missing. */
+inline bool parseCard(const char* line, const char* end, const char* plugin, CardDecl* decl) {
+    char pad[12], title[160];
+    memset(decl, 0, sizeof *decl);
+    snprintf(decl->plugin, sizeof decl->plugin, "%s", plugin);
+    line = cardField(line, end, decl->card, sizeof decl->card);
+    line = cardField(line, end, pad, sizeof pad);
+    line = cardField(line, end, decl->variant, sizeof decl->variant);
+    cardField(line, end, title, sizeof title);
+    decl->pad = (unsigned)strtol(pad, 0, 10);
+    char* colon = title;
+    while (*colon && *colon != ':') colon++;
+    if (*colon == ':' && colon > title && colon[1]) {
+        *colon = 0;
+        snprintf(decl->titleFile, sizeof decl->titleFile, "%s", title);
+        snprintf(decl->titleKey, sizeof decl->titleKey, "%s", colon + 1);
+    }
+    return decl->card[0] && decl->pad && decl->variant[0];
+}
+
+/* The card=... lines of PLUGIN's nbtapp.ini appended to out[*count..max). */
+inline void readCards(const char* root, const char* plugin, CardDecl* out, unsigned* count, unsigned max) {
+    char path[160], text[2048];
+    snprintf(path, sizeof path, "%s/%s/nbtapp.ini", root, plugin);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return;
+    long n = (long)read(fd, text, sizeof text - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = 0;
+    for (const char* line = text; *line && *count < max; ) {
+        const char* end = line;
+        while (*end && *end != '\n') end++;
+        if (strncmp(line, "card=", 5) == 0 && parseCard(line + 5, end, plugin, &out[*count])) ++*count;
+        line = *end ? end + 1 : end;
+    }
+}
+
+/* Every card=... line of the installed apps: by plugin folder name, then line order; a plugin found in two roots is
+ * read once (the first root wins). Returns how many were written (<= max). */
+inline unsigned listCards(CardDecl* out, unsigned max, const char* const* roots = kPluginRoots) {
+    char seen[24][32];
+    unsigned plugins = 0, count = 0;
+    for (int r = 0; roots[r]; r++) {
+        DIR* dir = opendir(roots[r]);
+        if (!dir) continue;
+        for (void* entry; plugins < 24 && (entry = readdir(dir)) != 0; ) {
+            const char* name = qm_dirent_name(entry);
+            bool known = name[0] == '.' || strlen(name) >= sizeof seen[0];
+            for (unsigned i = 0; i < plugins && !known; i++) known = strcmp(seen[i], name) == 0;
+            if (known) continue;
+            snprintf(seen[plugins++], sizeof seen[0], "%s", name);
+            unsigned before = count;
+            readCards(roots[r], name, out, &count, max);
+            for (unsigned i = before; i < count; i++)   // keep plugin order: insert this plugin's block in place
+                for (unsigned j = i; j > 0 && compareTitles(out[j].plugin, out[j - 1].plugin) < 0; j--) {
+                    CardDecl t = out[j]; out[j] = out[j - 1]; out[j - 1] = t;
+                }
+        }
+        closedir(dir);
+    }
+    return count;
+}
+
+/* The card's title now: the value of its title key when the file has a non-empty one, else the card name. */
+inline void cardTitleNow(const CardDecl& decl, char* out, size_t size) {
+    snprintf(out, size, "%s", decl.card);
+    if (!decl.titleFile[0]) return;
+    char text[1024], value[64];
+    int fd = open(decl.titleFile, O_RDONLY);
+    if (fd < 0) return;
+    long n = (long)read(fd, text, sizeof text - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = 0;
+    if (iniValue(text, decl.titleKey, value, sizeof value) && value[0]) snprintf(out, size, "%s", value);
 }
 
 }   // namespace nbte

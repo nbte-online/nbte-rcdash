@@ -49,6 +49,7 @@ off_t lseek(int fd, off_t off, int whence);
 int ftruncate(int fd, off_t len);
 int fsync(int fd);
 int fcntl(int fd, int cmd, ...);
+int ioctl(int fd, int request, ...);
 int rename(const char *from, const char *to);
 int unlink(const char *path);
 int mkdir(const char *path, mode_t mode);
@@ -143,6 +144,17 @@ typedef int qm_thread;
 int pthread_create(qm_thread *thread, const void *attr, void *(*start)(void *), void *arg);
 int pipe(int fds[2]);
 
+/* <sys/mman.h>: QNX 6.5 values (not POSIX/Linux ones) */
+#define QM_PROT_READ   0x0100
+#define QM_PROT_WRITE  0x0200
+#define QM_PROT_EXEC   0x0400
+#define QM_MAP_PRIVATE 0x0002
+#define QM_MAP_FIXED   0x0010
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
+
+/* <devctl.h>: `info` gets the driver's extra result (for a map list: the number of entries) */
+int devctl(int fd, int command, void *data, size_t size, int *info);
+
 #ifdef __cplusplus
 }
 #endif
@@ -161,8 +173,16 @@ int pipe(int fds[2]);
 #include <unistd.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/mman.h>
+#include <errno.h>
 
 typedef pthread_t qm_thread;
+#define QM_PROT_READ PROT_READ
+#define QM_PROT_WRITE PROT_WRITE
+#define QM_PROT_EXEC PROT_EXEC
+#define QM_MAP_PRIVATE MAP_PRIVATE
+#define QM_MAP_FIXED MAP_FIXED
+#define qm_errno errno
 #define QM_RTLD_NOW RTLD_NOW
 #define QM_SIGALRM SIGALRM
 

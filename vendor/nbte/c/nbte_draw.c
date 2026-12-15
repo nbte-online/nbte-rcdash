@@ -263,6 +263,11 @@ void nbte_line(NbteCanvas *c, int x0, int y0, int x1, int y1, int width, NbteCol
     line_q8(c, x0 << 8, y0 << 8, x1 << 8, y1 << 8, width * 128, color);
 }
 
+void nbte_line_q8(NbteCanvas *c, int x0, int y0, int x1, int y1, int width_q8, NbteColor color) {
+    if (width_q8 <= 0) return;
+    line_q8(c, x0, y0, x1, y1, width_q8 / 2, color);
+}
+
 void nbte_needle(NbteCanvas *c, int cx, int cy, int r0, int r1, int angle, int width, NbteColor color) {
     if (width <= 0) return;
     int s, k;

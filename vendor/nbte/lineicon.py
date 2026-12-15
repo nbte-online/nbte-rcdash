@@ -38,10 +38,13 @@ def segment(x, y, ax, ay, bx, by):
     return math.hypot(px - vx * t, py - vy * t)
 
 
+_feather = [FEATHER]          # anti-aliasing half width in canvas units for the render in progress
+
+
 def outline(distance):
     """Ink coverage 0..1 of a stroke centred on distance 0: the edge of a shape or a centre line."""
     edge = abs(distance) - STROKE / 2
-    return max(0.0, min(1.0, 0.5 - edge / (2 * FEATHER)))
+    return max(0.0, min(1.0, 0.5 - edge / (2 * _feather[0])))
 
 
 def globe(x, y):
@@ -79,13 +82,25 @@ def weather(x, y):
     return ink
 
 
-NAMES = {"globe": globe, "weather": weather}
+def rounded_square(x, y, cx, cy, half, radius):
+    """Signed distance of a square with rounded corners, centre (cx, cy), half side `half`."""
+    qx, qy = abs(x - cx) - (half - radius), abs(y - cy) - (half - radius)
+    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - radius
+
+
+def apps(x, y):
+    """Four rounded squares in a 2 x 2 grid: the usual sign for a set of apps."""
+    return max(outline(rounded_square(x, y, cx, cy, 7.5, 2.5)) for cx in (15.0, 33.0) for cy in (15.0, 33.0))
+
+
+NAMES = {"apps": apps, "globe": globe, "weather": weather}
 
 
 def render(name, size=SIZE):
     """Coverage rows (floats 0..1) of the named icon, drawn for a 48 px canvas and scaled to `size`."""
     shape = NAMES[name]
     scale = SIZE / size
+    _feather[0] = FEATHER * min(1.0, scale)   # a large icon keeps a sharp edge: the blur stays under a pixel
     samples = ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
     return [[sum(shape((x + dx) * scale, (y + dy) * scale) for dx, dy in samples) / len(samples)
              for x in range(size)] for y in range(size)]

@@ -251,23 +251,39 @@ def save(path, data):
     print(path)
 
 
-def different_share(first, second):
-    """Share of pixels that differ visibly between two decoded pictures; 1.0 when the sizes differ."""
+def ignored_pixels(width, height, boxes):
+    """Pixel indexes (y * width + x) inside the boxes (x0, y0, x1, y1); x1 and y1 are not part of a box."""
+    return {y * width + x for x0, y0, x1, y1 in boxes
+            for y in range(max(0, y0), min(height, y1)) for x in range(max(0, x0), min(width, x1))}
+
+
+def different_share(first, second, ignore=()):
+    """Share of pixels that differ visibly between two decoded pictures; 1.0 when the sizes differ.
+
+    Pixels inside the `ignore` boxes (x0, y0, x1, y1) are left out of both the count and the total, so a
+    region that changes on purpose (a version label) does not make the sheet differ."""
     if first[:3] != second[:3]:
         return 1.0
-    step = len(first[3]) // (first[0] * first[1])
-    different = 0
-    for at in range(0, len(first[3]), step):
+    width, height = first[0], first[1]
+    step = len(first[3]) // (width * height)
+    skipped = ignored_pixels(width, height, ignore)
+    different = compared = 0
+    for index, at in enumerate(range(0, len(first[3]), step)):
+        if index in skipped:
+            continue
+        compared += 1
         a, b = first[3][at:at + 3], second[3][at:at + 3]
         if a != b and max(abs(x - y) for x, y in zip(a, b)) > CHECK_CHANNEL_SLACK:
             different += 1
-    return different / (first[0] * first[1])
+    return different / compared if compared else 0.0
 
 
-def check(data, golden, rejected):
-    """Compares a sheet with the golden one; on a visible difference saves it as `rejected` and exits."""
+def check(data, golden, rejected, ignore=()):
+    """Compares a sheet with the golden one; on a visible difference saves it as `rejected` and exits.
+
+    `ignore` boxes (x0, y0, x1, y1) in sheet pixels are not compared (see different_share)."""
     with open(golden, "rb") as source:
-        share = different_share(png.decode(source.read()), png.decode(data))
+        share = different_share(png.decode(source.read()), png.decode(data), ignore)
     if share <= CHECK_MAX_DIFFERENT:
         print("same as %s (%.2f %% of pixels differ)" % (golden, share * 100))
         return

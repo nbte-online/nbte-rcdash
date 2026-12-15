@@ -47,6 +47,8 @@ void nbte_fill_round_rect(NbteCanvas *c, int x, int y, int w, int h, int radius,
 
 /* Strokes and round shapes. Widths and radii in pixels. */
 void nbte_line(NbteCanvas *c, int x0, int y0, int x1, int y1, int width, NbteColor color);  /* round caps */
+/* The same with coordinates and width in 1/256 px: smooth small shapes (icons) made of many short segments. */
+void nbte_line_q8(NbteCanvas *c, int x0, int y0, int x1, int y1, int width_q8, NbteColor color);
 void nbte_disc(NbteCanvas *c, int cx, int cy, int r, NbteColor color);
 void nbte_ring(NbteCanvas *c, int cx, int cy, int r_outer, int r_inner, NbteColor color);
 /* Ring segment from angle a0 clockwise to a1 (butt ends). a1 - a0 >= 3600 draws the full ring. */

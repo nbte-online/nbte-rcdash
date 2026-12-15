@@ -3,7 +3,9 @@
  * that many bytes of UTF-8 JSON. Requests are {"m":method,"a":args}; replies are {"ok":true,"r":..} / {"ok":false,"e":..}.
  *
  *   call pattern  (request/response, the "gRPC analog"): nbus_call() opens a short-lived TCP connection to
- *                 127.0.0.1:<port>, sends one request frame, reads one reply frame.
+ *                 127.0.0.1:<port>, sends one request frame, reads one reply frame. HmiMain3D runs on the network
+ *                 stack named by its SOCK variable (/idrive): a daemon a plugin spawns must get SOCK=<the same>
+ *                 in its environment, or it listens on another stack and every call fails with NBUS_ERR_SOCKET.
  *   state pattern (publish/subscribe of the latest value): nbus_state_write() atomically overwrites a file with one
  *                 request frame; nbus_state_read() reads it. One write() + ftruncate(), no rename (QNX 6.5 /dev/shmem
  *                 has none) - the same safe shape apps/netlink already uses for screen.txt.

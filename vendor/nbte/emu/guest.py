@@ -21,7 +21,14 @@ SSH_PORT = int(os.environ.get("NBTE_GUEST_SSH_PORT", "2222"))
 ROOT_PASSWORD = "ts&SK412"
 SSH_OPTIONS = ["-p", str(SSH_PORT), "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
                "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
-               "-o", "ConnectTimeout=10"]
+               "-o", "ConnectTimeout=10",
+               # one connection for every call: the guest's inetd starts an sshd per connection and stops answering
+               # after a few hundred in a row (menu walks, reviews); a dead guest ends a session in 15 s, not never
+               "-o", "ControlMaster=auto", "-o", f"ControlPath={tempfile.gettempdir()}/nbte-emu-ssh-%p",
+               "-o", "ControlPersist=300", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+               # the guest has the password only; keys offered by the host's ssh-agent first end in "Too many
+               # authentication failures" once the agent holds five of them
+               "-o", "PubkeyAuthentication=no"]
 
 
 def _quote(text):

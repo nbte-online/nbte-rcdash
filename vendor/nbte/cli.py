@@ -17,7 +17,9 @@ from nbte import workspace
 
 TOOLS = {
     "nav": ("nbte.nav", "manoeuvre arrow and distance on the cluster and HUD"),
+    "lint": ("nbte.lint", "check code against the coding standard (new problems only, see lint-baseline.txt)"),
     "labels": ("nbte.labels", "check an app's XML: clipped texts, unreachable rows, repeated ids"),
+    "statepreview": ("nbte.statepreview", "preview and check HMI screens from app XML"),
     "iap2": ("nbte.iap2", "decode CarPlay route guidance records"),
     "symbols": ("nbte.check_symbols", "check that a plugin's imports exist in the firmware libraries"),
     "guest": ("nbte.emu.guest", "emulator: run a command or copy a file in the guest"),

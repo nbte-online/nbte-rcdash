@@ -22,6 +22,9 @@ picture per page, a page being a menu path and the controller steps after it (nb
     pages = [("main", ("m", 4, 8), (screens.TOP,)), ("usb list", None, ("key:ret",)), ("preview", None, ("key:ret",))]
     screens.menu_review_main(argv, pages, "heroswap-screen", work)                      # --out / --check command line
 
+A part of the screen that shows data changing on purpose (an app's version label) is left out of the comparison
+with "--ignore x0,y0,x1,y1" on the command line (picture pixels, the status bar not counted); it can be repeated.
+
 The HMI remembers the cursor of every screen, so a page whose steps count rows starts with screens.TOP. A page
 without a path goes on from the page before it (a walk from the main menu costs about a minute). The paths
 are by position: they hold for one HMI language and one set of installed apps.
@@ -63,8 +66,25 @@ def shown(guest, case, apply, open_screen, scratch):
     return tiles.settled(scratch)
 
 
-def review(cases, apply, open_screen, out, golden=None, scratch_root=None):
-    """One screen per case in a column: saved to `out`, or compared with `golden` (then `out` gets a rejected one)."""
+def sheet_boxes(boxes, pictures):
+    """The picture boxes (x0, y0, x1, y1) moved to every picture of the column (pictures are equally high)."""
+    height = pictures[0][1]
+    return [(x0, y0 + index * height, x1, y1 + index * height)
+            for index in range(len(pictures)) for x0, y0, x1, y1 in boxes]
+
+
+def compare_or_save(pictures, out, golden, ignore):
+    """Saves the column to `out`, or compares it with `golden` leaving the `ignore` boxes out."""
+    if golden:
+        tiles.check(column(pictures), golden, out, ignore=sheet_boxes(ignore, pictures))
+    else:
+        tiles.save(out, column(pictures))
+
+
+def review(cases, apply, open_screen, out, golden=None, scratch_root=None, ignore=()):
+    """One screen per case in a column: saved to `out`, or compared with `golden` (then `out` gets a rejected one).
+
+    `ignore` boxes (x0, y0, x1, y1) in picture pixels are left out of the comparison, e.g. the version label."""
     pictures = []
     guest = tiles.Guest()
     with tempfile.TemporaryDirectory(dir=scratch_root) as scratch:
@@ -73,10 +93,7 @@ def review(cases, apply, open_screen, out, golden=None, scratch_root=None):
             print("%2d  %s" % (index + 1, tiles.describe(case)))
     guest.close()
     tiles.drive(tiles.HOME)
-    if golden:
-        tiles.check(column(pictures), golden, out)
-    else:
-        tiles.save(out, column(pictures))
+    compare_or_save(pictures, out, golden, ignore)
 
 
 def write_text(guest, path, text):
@@ -85,7 +102,7 @@ def write_text(guest, path, text):
     guest.run("{ %s; } > %s" % (lines, path))
 
 
-def text_review(state_dir, texts, out, golden=None, scratch_root=None):
+def text_review(state_dir, texts, out, golden=None, scratch_root=None, ignore=()):
     """Sheet of the screen for (name, screen text) or (name, screen text, request file) entries; the request file
     names the screen the app shows ("open" when left out). The app's daemon is on hold meanwhile."""
     entries = {entry[0]: (entry[1], entry[2] if len(entry) > 2 else "open") for entry in texts}
@@ -101,10 +118,22 @@ def text_review(state_dir, texts, out, golden=None, scratch_root=None):
     try:
         review([{"state": entry[0]} for entry in texts], apply,
                lambda guest: guest.run(": > %s/%s" % (state_dir, request[0])), out, golden=golden,
-               scratch_root=scratch_root)
+               scratch_root=scratch_root, ignore=ignore)
     finally:
         guest.run("rm -f %s/hold" % state_dir)
         guest.close()
+
+
+def ignore_boxes(argv):
+    """The boxes of every "--ignore x0,y0,x1,y1" of a review command line (picture pixels, x1 and y1 excluded).
+
+    A region that is drawn from data that changes on purpose (the version label of an app) is given here, so
+    a new version does not fail the check; every other pixel is still compared."""
+    boxes = []
+    for at, word in enumerate(argv[:-1]):
+        if word == "--ignore":
+            boxes.append(tuple(int(value) for value in argv[at + 1].split(",")))
+    return boxes
 
 
 def review_files(argv, name, work):
@@ -118,9 +147,9 @@ def review_files(argv, name, work):
     return out, golden
 
 
-def menu_review(pages, out, golden=None, scratch_root=None):
+def menu_review(pages, out, golden=None, scratch_root=None, ignore=()):
     """One screen per (name, menu path or None, steps after it) in a column: saved to `out` or compared with
-    `golden`."""
+    `golden`, leaving the `ignore` boxes out (see review)."""
     pictures = []
     with menu.Walker(scratch_root=scratch_root) as walk:
         for index, (name, path, steps) in enumerate(pages):
@@ -135,19 +164,16 @@ def menu_review(pages, out, golden=None, scratch_root=None):
             pictures.append(below_status_bar(walk.frame()))
             print("%2d  %s" % (index + 1, name))
     tiles.drive(tiles.HOME)
-    if golden:
-        tiles.check(column(pictures), golden, out)
-    else:
-        tiles.save(out, column(pictures))
+    compare_or_save(pictures, out, golden, ignore)
 
 
 def menu_review_main(argv, pages, name, work):
-    """Command line of a review through the menus: [--out FILE.png] [--check GOLDEN.png]."""
+    """Command line of a review through the menus: [--out FILE.png] [--check GOLDEN.png] [--ignore x0,y0,x1,y1]."""
     out, golden = review_files(argv, name, work)
-    menu_review(pages, out, golden=golden, scratch_root=work)
+    menu_review(pages, out, golden=golden, scratch_root=work, ignore=ignore_boxes(argv))
 
 
 def text_review_main(argv, state_dir, texts, name, work):
-    """Command line of an app's screen review: [--out FILE.png] [--check GOLDEN.png]; default work/<name>.png."""
+    """Command line of an app's screen review: [--out FILE.png] [--check GOLDEN.png] [--ignore x0,y0,x1,y1]."""
     out, golden = review_files(argv, name, work)
-    text_review(state_dir, texts, out, golden=golden, scratch_root=work)
+    text_review(state_dir, texts, out, golden=golden, scratch_root=work, ignore=ignore_boxes(argv))

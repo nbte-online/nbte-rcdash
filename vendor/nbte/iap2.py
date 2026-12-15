@@ -1,11 +1,11 @@
 """iAP2 route guidance: what an iPhone sends during CarPlay turn-by-turn, decoded into hints for nbte.nav.
 
     python3 -m nbte.iap2 demo                 a synthetic drive: the hints it decodes to, one per line
-    python3 -m nbte.iap2 hudsend [TARGET]     the same drive as head unit command lines (apps/hudsend)
+    python3 -m nbte.iap2 hudsend [TARGET]     the same drive as head unit command lines (sdk/native/hudsend)
     python3 -m nbte.iap2 media                a synthetic play queue as command lines for the cluster's media list
 
 Pure parsing and building, no I/O. The host half of T12 (docs/carplay-nav.md): the code that will sit in the head
-unit's iAP2 process is checked against the byte streams built here, and the decoded hints drive apps/hudsend in
+unit's iAP2 process is checked against the byte streams built here, and the decoded hints drive sdk/native/hudsend in
 the emulator.
 
 Framing (Apple iAP2): a link packet is FF 5A, u16 length of the whole packet, control byte, sequence, acknowledge,

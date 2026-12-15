@@ -40,19 +40,19 @@ _ARGUMENT = re.compile(r"^([0-9a-fA-F]+):([0-9a-fA-F]+):(?:([0-9a-fA-F]):)?((?:[
 
 
 def hudsend_argument(instance, function, data):
-    """One apps/hudsend argument: INST:FKT:HEX, all hex."""
+    """One sdk/native/hudsend argument: INST:FKT:HEX, all hex."""
     return f"{instance:x}:{function:x}:{data.hex()}"
 
 
 def hudsend_command(messages, program="hudsend"):
-    """Command line that sends the messages from the head unit, in order (apps/hudsend)."""
+    """Command line that sends the messages from the head unit, in order (sdk/native/hudsend)."""
     return " ".join([program] + [hudsend_argument(*message) for message in messages])
 
 
 def parse_hudsend_argument(text):
     """INST:FKT:HEX or INST:FKT:OP:HEX -> (instance, function, operation, data); ValueError when malformed.
 
-    Same rules as hs_parse_message in apps/hudsend: instance 8 bits, function 12 bits, op 4 bits.
+    Same rules as hs_parse_message in sdk/native/hudsend: instance 8 bits, function 12 bits, op 4 bits.
     """
     match = _ARGUMENT.match(text)
     if not match:
