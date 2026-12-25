@@ -25,7 +25,7 @@ import time
 
 from nbte import png
 from nbte.emu import guest as guest_shell
-from nbte.emu import qmp, runs
+from nbte.emu import frames, qmp, runs
 
 # main-menu tiles on the 1440 x 540 screen (ID6 light); the changed slot is found by watching the screen
 TILE_LEFT, TILE_PITCH, TILE_WIDTH, TILE_MARGIN = 105, 424, 375, 10
@@ -35,10 +35,12 @@ CHANGE_TIMEOUT_S = 12
 SETTLE_TIMEOUT_S = 15
 PROBE_TIMEOUT_S = 8                     # an app that polls its state every 5 s still answers in time
 MENU_SCROLLS = (0, 3)                   # wheel detents from the first tile that put every tile on screen once
-HOME = "key:m wait:2"
+HOME = "key:m wait:2"                   # on the main menu itself the same key opens an overview: see go_home
+TITLE_TOP, TITLE_BOTTOM = 66, 130       # the tiles' title bars; the overview's small tiles start lower
+TITLE_BRIGHT = 100                      # white title text is far above it, the empty background far below
 # Lists open with the cursor where it was left and do not wrap: wind up to the top, then count down.
 TO_TOP = " wheel:up" * 14 + " wait:1"
-CONTENTS_MENU = "key:m wait:2 key:o wait:3" + TO_TOP + " wheel:down wheel:down wait:1 key:ret wait:3" + TO_TOP
+CONTENTS_MENU = "key:o wait:3" + TO_TOP + " wheel:down wheel:down wait:1 key:ret wait:3" + TO_TOP
 CONTENTS_ENTRIES = 12                   # entries of Options > Contents of main menu that are tried
 GUEST_TIMEOUT_S = 25
 DRIVE_TIMEOUT_S = 90                    # the longest step list (a menu path with its waits) takes about 20 s
@@ -62,8 +64,8 @@ class Guest:
         self.ssh = subprocess.Popen(["ssh", *guest_shell.SSH_OPTIONS, "root@127.0.0.1", "sh"], env=env,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-    def run(self, script):
-        """Runs a shell script in the guest; exits when it fails."""
+    def run(self, script, failed=None):
+        """Runs a shell script in the guest; exits when it fails, with the message `failed` when one is given."""
         watchdog = threading.Timer(GUEST_TIMEOUT_S, self.ssh.kill)          # a hung guest never answers
         watchdog.start()
         try:
@@ -73,7 +75,7 @@ class Guest:
                 words = line.decode(errors="replace").split()
                 if words[:1] == [self.DONE]:
                     if words[1:] != ["0"]:
-                        sys.exit("guest: failed: %s" % script)
+                        sys.exit(failed or "guest: failed: %s" % script)
                     return
         except BrokenPipeError:
             pass
@@ -98,20 +100,25 @@ def screendump(path):
 
 
 def grab(scratch):
-    """The HMI screen as (width, height, mode, pixels)."""
-    path = os.path.join(scratch, "frame.png")
-    screendump(path)
-    with open(path, "rb") as frame:
-        width, height, mode, pixels = png.decode(frame.read())
-    # the raw QEMU screendump has red and blue exchanged compared with the frames the web UI and hmi_screenshot show
-    step = len(pixels) // (width * height)
-    fixed = bytearray(pixels)
-    fixed[0::step], fixed[2::step] = pixels[2::step], pixels[0::step]
-    return width, height, mode, bytes(fixed)
+    """The HMI screen as (width, height, "rgb", pixels): idrive-web's frame, which has our own windows (Telegram,
+    Browser, EngineMon) over the HMI as the car shows them; the bare QEMU display when idrive-web is not running."""
+    try:
+        width, height, pixels, mode = frames.grab("hmi")
+    except (OSError, RuntimeError):
+        path = os.path.join(scratch, "frame.png")
+        screendump(path)
+        with open(path, "rb") as frame:
+            width, height, mode, pixels = png.decode(frame.read())
+    if mode == "rgba":
+        pixels = bytearray(pixels)
+        del pixels[3::4]
+    return width, height, "rgb", bytes(pixels)
 
 
 def changed_slot(before, after):
-    """Index of the tile slot holding most of the pixels that differ below the status bar, or None."""
+    """Index of the tile slot holding most of the pixels that differ below the status bar, or None.
+
+    Only slots that are on screen as a whole count: the cut-off neighbour at the edge changes on its own."""
     width, height, mode, old = before
     new = after[3]
     if old == new:
@@ -127,7 +134,8 @@ def changed_slot(before, after):
         for x in range(0, width, 4):
             if row_old[x * channels:(x + 1) * channels] != row_new[x * channels:(x + 1) * channels]:
                 slot = (x - TILE_LEFT) // TILE_PITCH
-                counts[slot] = counts.get(slot, 0) + 1
+                if 0 <= TILE_LEFT + slot * TILE_PITCH <= width - TILE_WIDTH:
+                    counts[slot] = counts.get(slot, 0) + 1
     return max(counts, key=counts.get) if counts else None
 
 
@@ -166,6 +174,22 @@ def drive(steps):
         sys.exit("hmi-drive failed: %s" % (done.stderr.strip() or done.stdout.strip()))
 
 
+def titles_shown(frame):
+    """True when the main menu's title bars are where the full-size tiles have them."""
+    width, _, _, pixels = frame
+    stride = width * 3
+    return any(max(pixels[y * stride + TILE_LEFT * 3:(y + 1) * stride - TILE_LEFT * 3]) > TITLE_BRIGHT
+               for y in range(TITLE_TOP, TITLE_BOTTOM, 4))
+
+
+def go_home(scratch):
+    """Shows the first page of the main menu. Pressed there already, the menu key opens an overview with small tiles
+    that closes by itself later: a tile found in it is gone in the next picture, so it is closed at once."""
+    drive(HOME)
+    if not titles_shown(grab(scratch)):
+        drive(HOME)
+
+
 def settled(scratch):
     """The screen once nothing moves below the status bar (a menu animation would pass for a tile's answer)."""
     frame = grab(scratch)
@@ -194,7 +218,7 @@ def probe(guest, apply, cases, scratch):
 def find(guest, apply, cases, scratch, accept=None):
     """Scrolls the main menu until a tile answers the probe (and accept(tile) holds); the tile stays on screen."""
     scrolled = 0
-    drive(HOME)
+    go_home(scratch)
     for scroll in MENU_SCROLLS:
         if scroll > scrolled:
             drive(" ".join(["wheel:down"] * (scroll - scrolled)) + " wait:2")
@@ -220,6 +244,7 @@ def bring(apply, probes, accept=None, hint=0, scratch_root=None):
     with tempfile.TemporaryDirectory(dir=scratch_root) as scratch:
         found = find(guest, apply, probes, scratch, accept)
         for entry in ([] if found else nearest_first(hint, CONTENTS_ENTRIES)):
+            go_home(scratch)
             drive(CONTENTS_MENU + " wheel:down" * entry + " wait:1 key:ret wait:2")
             if find(guest, apply, probes, scratch, accept):
                 print("picked entry %d of Options > Contents of main menu" % entry)
@@ -278,17 +303,35 @@ def different_share(first, second, ignore=()):
     return different / compared if compared else 0.0
 
 
-def check(data, golden, rejected, ignore=()):
+def page_shares(first, second, ignore=(), page_height=None):
+    """different_share of every page of two columns of pages (the whole picture is one page without page_height)."""
+    if first[:3] != second[:3]:
+        return [1.0]
+    width, height, mode = first[:3]
+    page_height = page_height or height
+    stride = len(first[3]) // height
+    shares = []
+    for top in range(0, height, page_height):
+        rows = min(page_height, height - top)
+        cut = [(width, rows, mode, picture[3][top * stride:(top + rows) * stride]) for picture in (first, second)]
+        shares.append(different_share(*cut, [(x0, y0 - top, x1, y1 - top) for x0, y0, x1, y1 in ignore]))
+    return shares
+
+
+def check(data, golden, rejected, ignore=(), page_height=None):
     """Compares a sheet with the golden one; on a visible difference saves it as `rejected` and exits.
 
-    `ignore` boxes (x0, y0, x1, y1) in sheet pixels are not compared (see different_share)."""
+    `ignore` boxes (x0, y0, x1, y1) in sheet pixels are not compared (see different_share). With page_height the
+    sheet is a column of pages and each has to match by itself: a changed line is lost in the pixels of 12 pages."""
     with open(golden, "rb") as source:
-        share = different_share(png.decode(source.read()), png.decode(data), ignore)
+        shares = page_shares(png.decode(source.read()), png.decode(data), ignore, page_height)
+    share = max(shares)
     if share <= CHECK_MAX_DIFFERENT:
         print("same as %s (%.2f %% of pixels differ)" % (golden, share * 100))
         return
     save(rejected, data)
-    sys.exit("differs from %s: %.2f %% of pixels" % (golden, share * 100))
+    pages = ", ".join(str(number) for number, one in enumerate(shares, 1) if one > CHECK_MAX_DIFFERENT)
+    sys.exit("differs from %s: %.2f %% of pixels%s" % (golden, share * 100, ", page " + pages if page_height else ""))
 
 
 def describe(case):

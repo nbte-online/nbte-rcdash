@@ -5,6 +5,8 @@
 #   qnx_exe   OUT  SRC...        executable: own crt0, NEEDED libc.so.3 (+ libsocket.so.3 when used, or always
 #                                with QNX_LINK_SOCKET=1: firmware libraries opened by dlopen that call socket()
 #                                without listing libsocket, e.g. libsys_dsi_servicebroker)
+#   qnx_lib   OUT SONAME SRC...  plain shared library, NEEDED libc.so.3 only (a program dlopens it, e.g. the
+#                                nbte_screen_id.c Screen shim given as BDFS_SCREEN_LIB)
 #   qnx_plugin OUT SONAME SRC... shared library for HmiMain3D (C++ PluginApp, links the firmware's
 #                                libAppFramework.A.so / libCoreFramework.A.so for the bmw:: symbols)
 #
@@ -84,6 +86,20 @@ qnx_exe() {        # OUT SRC...
         --image-base=0x100000 -e _start --as-needed -o "$out" "$tmp/crt0.o" "${objs[@]}" "${libs[@]}"
     rm -rf "${tmp:?}"
     echo "built $out (QNX ARM executable)"
+}
+
+qnx_lib() {        # OUT SONAME SRC...
+    local out=$1 soname=$2; shift 2
+    local tmp; tmp="$(mktemp -d "${TMPDIR:-/tmp}/qnxlib.XXXXXX")"
+    local objs=() i=0
+    for s in "$@" "$SDK_DIR/aeabi.c"; do i=$((i+1)); _qnx_compile "$tmp/o$i.o" "$s"; objs+=("$tmp/o$i.o"); done
+    local undef
+    undef=$("$QNX_LLVM_BIN/llvm-nm" -u "${objs[@]}" | awk 'NF==2{print $2} NF==1&&$1!~/:$/{print $1}' | sort -u)
+    _qnx_stub "$tmp/libc.so.3" libc.so.3 $undef
+    "$QNX_LLD" -m armelf -shared -soname "$soname" --hash-style=sysv -z max-page-size=0x1000 \
+        -o "$out" "${objs[@]}" "$tmp/libc.so.3"
+    rm -rf "${tmp:?}"
+    echo "built $out (QNX ARM shared library, soname $soname)"
 }
 
 qnx_plugin() {     # OUT SONAME SRC...

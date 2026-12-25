@@ -8,12 +8,15 @@
  * pidin); each entry is 48 bytes: vaddr (64 bit), size (64 bit), flags (the PROT_* bits), then fields not used here.
  * Only mappings that are readable and writable and not executable are read, so no device or code page is touched.
  *
+ * The words are copied through /proc/self/as, never read in place: other HMI threads free heap pages while the scan
+ * runs, and a page that is gone is a failed read there but a crash of the whole HMI in place.
+ *
  *   static const unsigned kPadService[] = {0x2d7ba18, 0x2d7ba70, 0x2d7ba88};
  *   unsigned found[4];
  *   unsigned n = nbte::findObjects(kPadService, 3, found, 4);   // number found, addresses in `found`
  *
- * A scan of the whole HMI heap takes a few hundred milliseconds: run it once, not per frame. The addresses are only
- * valid while the object lives; check the vtable words again before each use (objectAlive).
+ * A scan of the whole HMI heap takes 1.1 to 1.5 seconds in the emulator: run it once, off the HMI thread. The
+ * addresses are only valid while the object lives; check the vtable words again before each use (objectAlive).
  */
 #ifndef NBTE_HMISCAN_HPP
 #define NBTE_HMISCAN_HPP
@@ -42,26 +45,47 @@ inline bool objectAlive(unsigned object, const unsigned* vtables, unsigned count
 
 #ifdef QNX_TARGET
 
+static const unsigned kScanChunkWords = 4096;    // copied at a time: 16 KB
+static const unsigned kScanPage = 4096;          // bytes skipped when a page cannot be read
+
+/* What a scan needs in memory. One object, so the mapping that holds the copies is known and left out. */
+struct ScanMemory {
+    unsigned entries[kMapInfoMax * kMapInfoWords];
+    unsigned chunk[kScanChunkWords];
+};
+
 /* Addresses in [begin, end) that start with `vtables` go to `found` (up to `cap`); returns the new count. */
-inline unsigned scanRange(unsigned begin, unsigned end, const unsigned* vtables, unsigned count, unsigned* found,
-                          unsigned n, unsigned cap) {
-    const unsigned* word = reinterpret_cast<const unsigned*>(begin);
-    const unsigned* last = reinterpret_cast<const unsigned*>(end) - count;
-    for (; word <= last && n < cap; word++)
-        if (*word == vtables[0] && objectAlive(reinterpret_cast<unsigned>(word), vtables, count))
-            found[n++] = reinterpret_cast<unsigned>(word);
+inline unsigned scanRange(int fd, unsigned* chunk, unsigned begin, unsigned end, const unsigned* vtables,
+                          unsigned count, unsigned* found, unsigned n, unsigned cap) {
+    unsigned at = begin;
+    while (n < cap && at < end && end - at >= count * 4) {
+        unsigned size = end - at < kScanChunkWords * 4 ? end - at : kScanChunkWords * 4;
+        int got = lseek(fd, (off_t)at, SEEK_SET) == (off_t)at ? (int)read(fd, chunk, size) : -1;
+        unsigned words = got > 0 ? (unsigned)got / 4 : 0;
+        if (words < count) {                             // freed since the map list was read
+            at = (at / kScanPage + 1) * kScanPage;
+            continue;
+        }
+        for (unsigned i = 0; i + count <= words && n < cap; i++)
+            if (chunk[i] == vtables[0] && objectAlive(reinterpret_cast<unsigned>(chunk + i), vtables, count))
+                found[n++] = at + i * 4;
+        at += (words - count + 1) * 4;                   // an object may cross the end of a chunk
+    }
     return n;
 }
 
 /* The objects of the own process that start with the `count` words of `vtables`; returns how many were found. */
 inline unsigned findObjects(const unsigned* vtables, unsigned count, unsigned* found, unsigned cap) {
-    static unsigned entries[kMapInfoMax * kMapInfoWords];
+    static ScanMemory memory;
+    unsigned* entries = memory.entries;
     int fd = open("/proc/self/as", O_RDONLY);
     if (fd < 0) return 0;
     int total = 0;
-    int code = devctl(fd, kMapInfoCommand, entries, sizeof entries, &total);
-    close(fd);
-    if (code != 0 || total <= 0) return 0;
+    int code = devctl(fd, kMapInfoCommand, entries, sizeof memory.entries, &total);
+    if (code != 0 || total <= 0) {
+        close(fd);
+        return 0;
+    }
     unsigned n = 0;
     unsigned own = reinterpret_cast<unsigned>(entries);
     for (unsigned i = 0; i < (unsigned)total && i < kMapInfoMax && n < cap; i++) {
@@ -69,8 +93,10 @@ inline unsigned findObjects(const unsigned* vtables, unsigned count, unsigned* f
         unsigned begin = entry[0], size = entry[2], flags = entry[4];
         if (entry[1] || entry[3] || !scanMappingOk(flags)) continue;
         if (own >= begin && own - begin < size) continue;    // the map list itself holds the words searched for
-        n = scanRange(begin, begin + size, vtables, count, found, n, cap);
+        n = scanRange(fd, memory.chunk, begin, begin + size, vtables, count, found, n, cap);
     }
+    close(fd);
+    memset(memory.chunk, 0, sizeof memory.chunk);        // another plugin's scan must not find these copies
     return n;
 }
 

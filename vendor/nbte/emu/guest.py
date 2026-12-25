@@ -9,9 +9,11 @@ work/profiles/f32-id6-light-sipc.json. Uses the stock root password of the emula
 installer, not this module. /dev/shmem has no rename, so uploads go through rm + cat (not .part + mv).
 """
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from nbte.emu import qmp, runs
 
@@ -23,9 +25,11 @@ SSH_OPTIONS = ["-p", str(SSH_PORT), "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "P
                "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
                "-o", "ConnectTimeout=10",
                # one connection for every call: the guest's inetd starts an sshd per connection and stops answering
-               # after a few hundred in a row (menu walks, reviews); a dead guest ends a session in 15 s, not never
+               # after a few hundred in a row (menu walks, reviews); a dead guest ends a session in 2 min, not never.
+               # Not sooner: a guest busy for 15 s (a 25 MB upload, an HMI restart) took the shared connection and
+               # every session in it down with exit 255
                "-o", "ControlMaster=auto", "-o", f"ControlPath={tempfile.gettempdir()}/nbte-emu-ssh-%p",
-               "-o", "ControlPersist=300", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+               "-o", "ControlPersist=300", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8",
                # the guest has the password only; keys offered by the host's ssh-agent first end in "Too many
                # authentication failures" once the agent holds five of them
                "-o", "PubkeyAuthentication=no"]
@@ -59,10 +63,27 @@ def upload(local, remote):
         raise RuntimeError(f"upload of {local} to {remote} failed ({result.returncode})")
 
 
+# The guest's SPI drivers: without SPI hardware they spin and starve everything else, the network first of all
+SPI_SPINNERS = ("dev-spi-omap543x", "devf-spi")
+
+
+def free_console():
+    """Ctrl-C on the serial console: a command cut in the middle leaves the shell waiting for a closing quote.
+
+    Everything sent after that is swallowed as text, so the network can be neither started nor repaired."""
+    with socket.socket(socket.AF_UNIX) as console:
+        console.connect(str(runs.SERIAL_SOCKET))
+        console.sendall(b"\x03\r\n")
+        time.sleep(0.5)
+
+
 def enable():
     """Start the guest's inetd on the isolated stack and forward host 127.0.0.1:SSH_PORT to its sshd."""
     shell = runs.BIMMULATOR / "tools/guest-shell.py"
+    free_console()
     subprocess.run([sys.executable, str(shell), "--sock", str(runs.SERIAL_SOCKET),
+                    # before the network: with both CPUs taken it loses its adapter while starting
+                    "slay -9 -f %s >/dev/null 2>&1; true" % " ".join(SPI_SPINNERS),
                     # sshd needs /dev/random; "[i]netd" keeps grep from finding itself in the process list
                     "[ -e /dev/random ] || random -t & "
                     "pidin ar | grep -q '[i]netd' || SOCK=/idrive inetd & echo started"], check=True)

@@ -109,13 +109,24 @@ public:
     private:
         T m_value;
     };
-    enum { kTypeInt = 0x10, kTypeBool = 0x13, kTypeString = 0x22 };
+    enum { kTypeInt = 0x10, kTypeBool = 0x13, kTypeString = 0x22, kTypeWString = 0x25 };
     ~Variant();                                  // _ZN3bmw7VariantD1Ev
     IObjectContainer* m_obj;
 };
 template <> inline int Variant::ObjectContainer<int>::type() const { return kTypeInt; }
 template <> inline int Variant::ObjectContainer<bool>::type() const { return kTypeBool; }
 template <> inline int Variant::ObjectContainer< BasicString<char> >::type() const { return kTypeString; }
+// UTF-16 string (type 0x25, HmiMain3D vtable 0x382bd20). libCoreFramework exports BasicString<unsigned short>'s
+// constructor from a pointer and its destructor, not its copy constructor: this container is built from the
+// characters and clones through them.
+template <> class Variant::ObjectContainer< BasicString<unsigned short> > : public Variant::IObjectContainer {
+public:
+    explicit ObjectContainer(const unsigned short* s) : m_value(s) {}
+    virtual int type() const { return kTypeWString; }
+    virtual IObjectContainer* clone() const { return new ObjectContainer(m_value.raw()); }
+private:
+    BasicString<unsigned short> m_value;
+};
 
 template <typename K, typename V> class Map {
 public:
@@ -130,6 +141,12 @@ public:
             for (const Assoc* a = static_cast<Assoc**>(m_table)[b]; a; a = a->next)
                 if (a->key == key) return &a->value;
         return 0;
+    }
+    // Visits every (key, value) pair, bucket order (for logging unknown argument maps).
+    template <typename F> void each(F f) const {
+        if (!m_table) return;
+        for (unsigned b = 0; b < m_hashSize; ++b)
+            for (const Assoc* a = static_cast<Assoc**>(m_table)[b]; a; a = a->next) f(a->key, a->value);
     }
 private:
     void* m_table;
@@ -157,14 +174,26 @@ enum { kPropEnabled = 1, kPropSelectable = 2, kPropVisible = 3, kPropBusy = 8 };
 
 const size_t kPluginAppStorage = 0x200;
 
-// PNG bytes for a raImageModel (image component). The size of bmw::Image is not known from the ABI: construct it in
-// place into a generous heap block (see makeImage in apps that use it) and keep the bytes alive until the next update,
-// the object may only reference them.
+// The byte buffer inside Image: { vptr; data; position; size; heap; growth step }, 0x18 bytes (constructor 0xa314).
+class BufferStream {
+public:
+    ~BufferStream();                                                                // _ZN3bmw12BufferStreamD1Ev
+private:
+    unsigned char m_storage[0x18];
+};
+
+// PNG bytes for a raImageModel (image component). The constructor (0xb8e4) copies the bytes into m_stream, so the
+// caller may free them at once; without the destructor every picture stays in the HMI's memory. The constructor leaves
+// m_flag unset: build the object in zeroed storage (nbte::showPng does).
 class Image {
 public:
     Image(const unsigned char* data, unsigned size);                                // _ZN3bmw5ImageC1EPKhj
+private:
+    BasicString<char> m_name;
+    BufferStream m_stream;
+    bool m_flag;
 };
-const unsigned kImageStorage = 256;
+typedef char ImageSizeCheck[sizeof(void*) != 4 || sizeof(Image) == 0x20 ? 1 : -1];
 
 // TextDB / ImageDB references for textIdModel / imageIdModel (manifest TextDBFile / ImageDBFile). Both derive from
 // bmw::ID = { u32 id; u32 kind } (ID::ID(unsigned, unsigned) 0xb584); the one-argument constructors set kind 40
@@ -217,6 +246,7 @@ public:
     void triggerEventWithMap(unsigned eventId, const Map<unsigned, Variant>& params);  // libAppFramework 0x54c8
     void updateModel(unsigned modelId, const char* text);                           // raDataModel
     void updateModel(unsigned modelId, const BasicString<char>& text);              // raDataModel
+    void updateModel(unsigned modelId, const BasicString<unsigned short>& text);    // raDataModel, UTF-16: shown whole
     void updateModel(unsigned modelId, const DataTableBase& table);                 // raListModel
     void updateModel(unsigned modelId, const Image& image);                         // raImageModel
     void updateModel(unsigned modelId, const TextID& text);                         // textIdModel

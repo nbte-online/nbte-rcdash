@@ -1,14 +1,43 @@
 /* nbte_screen.c - see nbte_screen.h. QNX only (needs libscreen at run time). */
 #include "nbte_screen.h"
 #include "qnxmini.h"
+#include "nbte_screen_library.h"
 
 enum {
     PROP_BUFFER_SIZE = 5, PROP_FORMAT = 14, PROP_ID_STRING = 20, PROP_RENDER_BUFFERS = 37, PROP_SIZE = 40, PROP_STRIDE = 44,
     PROP_POINTER = 34, PROP_POSITION = 35, PROP_USAGE = 48, PROP_VISIBLE = 51, PROP_ZORDER = 52,
+    PROP_DISPLAY_COUNT = 59, PROP_DISPLAYS = 60,
     FORMAT_RGBA8888 = 8, USAGE_READ_WRITE = 6, ZORDER_OVER_HMI = 100,
 };
 
 int nbte_screen_open(NbteScreen *s, int w, int h, int x, int y) { return nbte_screen_open_as(s, w, h, x, y, 0); }
+
+/* The largest display up to 1920x1080 (the CID; a car may have 1280x480 where the emulator has 1440x540).
+ * Keeps *w, *h and returns -1 when libscreen does not tell. */
+int nbte_screen_display_size(int *w, int *h) {
+    int (*create_context)(void **, int);
+    int (*context_iv)(void *, int, int *);
+    int (*context_pv)(void *, int, void **);
+    int (*display_iv)(void *, int, int *);
+    const char *path = nbte_screen_library();
+    void *lib = dlopen(path ? path : "libscreen.so.1", QM_RTLD_NOW), *context = 0, *displays[4];
+    if (!lib) lib = dlopen("/usr/lib/libscreen.so.1", QM_RTLD_NOW);
+    if (!lib) return -1;
+    *(void **)&create_context = dlsym(lib, "screen_create_context");
+    *(void **)&context_iv = dlsym(lib, "screen_get_context_property_iv");
+    *(void **)&context_pv = dlsym(lib, "screen_get_context_property_pv");
+    *(void **)&display_iv = dlsym(lib, "screen_get_display_property_iv");
+    int count = 0, best = 0, size[2];
+    if (!create_context || !context_iv || !context_pv || !display_iv || create_context(&context, 0)
+        || context_iv(context, PROP_DISPLAY_COUNT, &count) || count <= 0) return -1;
+    if (count > 4) count = 4;
+    if (context_pv(context, PROP_DISPLAYS, displays)) return -1;
+    for (int i = 0; i < count; i++)
+        if (!display_iv(displays[i], PROP_SIZE, size) && size[0] >= 320 && size[1] >= 200 && size[0] <= 1920
+            && size[1] <= 1080 && size[0] * size[1] > best)
+            best = size[0] * size[1], *w = size[0], *h = size[1];
+    return best ? 0 : -1;
+}
 
 /* the window's ID_STRING is the decimal ILM surface id LayerManager registers it under (nbte_overlay) */
 static int name_window(void *lib, void *window, int surface) {
@@ -28,8 +57,8 @@ int nbte_screen_open_as(NbteScreen *s, int w, int h, int x, int y, int surface) 
     int (*get_buffer_pv)(void *, int, void **);
     int (*get_buffer_iv)(void *, int, int *);
     memset(s, 0, sizeof *s);
-    const char *path = getenv("BDFS_SCREEN_LIB");
-    void *lib = dlopen(path && *path ? path : "libscreen.so.1", QM_RTLD_NOW);
+    const char *path = nbte_screen_library();
+    void *lib = dlopen(path ? path : "libscreen.so.1", QM_RTLD_NOW);
     if (!lib) lib = dlopen("/usr/lib/libscreen.so.1", QM_RTLD_NOW);
     if (!lib) { printf("nbte_screen: no libscreen\n"); return -1; }
 #define SYM(var, name) if (!(*(void **)&var = dlsym(lib, name))) { printf("nbte_screen: no %s\n", name); return -1; }

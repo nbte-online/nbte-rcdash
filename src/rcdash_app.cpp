@@ -18,7 +18,7 @@
 #include "nbte_dev.hpp"
 #include "nbte_apps.hpp"
 
-#define RCD_APP_VERSION "1.2.2"
+#define RCD_APP_VERSION "1.3.1"
 
 namespace {
 
@@ -82,13 +82,38 @@ void showLines(bmw::PluginApp* app, const char* text) {
     }
 }
 
+// Older installs kept the optional config beside the executable, sometimes on a different filesystem.
+void selectConfig(const char* dir) {
+    char old[256], buf[1024];
+    const char* tmp = "/var/opt/rcdash/rcdash.tmp";
+    snprintf(g_conf, sizeof g_conf, "/var/opt/rcdash/rcdash.conf");
+    mkdir("/var/opt/rcdash", 0775);
+    if (access(g_conf, F_OK) == 0) return;
+    snprintf(old, sizeof old, "%s/rcdash.conf", dir);
+    int src = open(old, O_RDONLY);
+    if (src < 0) return;
+    int dst = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0664);
+    int n = -1;
+    if (dst >= 0) {
+        while ((n = (int)read(src, buf, sizeof buf)) > 0)
+            if (write(dst, buf, (size_t)n) != n) break;
+        if (close(dst) != 0) n = -1;
+    }
+    close(src);
+    if (n != 0 || rename(tmp, g_conf) != 0) {
+        unlink(tmp);
+        snprintf(g_conf, sizeof g_conf, "%s", old);
+        alog("cannot migrate %s", old);
+    }
+}
+
 bool findServer() {
     static const char* const dirs[] = {"/var/opt/hmi/data/ID5/Plugins/RCDash", "/opt/hmi/ID5/data/rw/Plugins/RCDash",
                                        "/opt/hmi/ID5/data/ro/Plugins/RCDash", "/fs/sda0/opt/hmi/ID5/data/rw/Plugins/RCDash", 0};
     for (int i = 0; dirs[i]; i++) {
         snprintf(g_server, sizeof g_server, "%s/rcdash-qnx", dirs[i]);
         if (access(g_server, F_OK) == 0) {
-            snprintf(g_conf, sizeof g_conf, "%s/rcdash.conf", dirs[i]);
+            selectConfig(dirs[i]);
             return true;
         }
     }
@@ -233,6 +258,7 @@ void addAction(bmw::PluginApp* self, unsigned id, bool (*stub)(void*, const bmw:
 
 bool appOnInit(bmw::PluginApp* self) {
     g_live = self;
+    g_polling = false;                           // a hot reload keeps the statics, not the posted poll
     addAction(self, kActRestart, &onRestart);
     bmw::ActionDelegate f;
     f.object = self;

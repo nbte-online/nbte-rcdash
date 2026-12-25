@@ -12,6 +12,9 @@ once more before the list is taken as ended: the HMI drops a wheel step now and 
 
 Entries are counted from 0 over the rows the cursor can stop on (titles and greyed rows do not count). The path is
 by position, so it holds for one HMI language/coding; a wrong count fails loudly when a list is shorter than asked.
+
+An app of ours needs no path: walk.open("app", "HeroSwap") asks UiLab, the emulator's lab app, to open its screen the
+way the Apps list does (NBTE_OPEN_SCREEN), whatever the coding, the language and the set of installed apps are.
 """
 import shutil
 import sys
@@ -19,9 +22,14 @@ import tempfile
 import time
 
 from nbte import png
-from nbte.emu import tiles
+from nbte.emu import guest, tiles
 
 STEP_TIMEOUT_S = 2.5                    # a wheel step has moved the cursor by then
+OPEN_APP_TIMEOUT_S = 12                 # UiLab looks for a request twice a second, the screen then fills
+REQUEST_FILE = "/dev/shmem/uilab-notify"
+UILAB_LOG = "/dev/shmem/uilab.log"
+APP = "app"                             # first word of a path that names an app instead of a key
+HOME_KEY = "m"
 WIND_LIMIT = 40                         # steps up before a list is taken for endless
 
 
@@ -81,9 +89,31 @@ class Walker:
         tiles.drive("key:ret")
         self.frame()
 
+    def open_app(self, plugin):
+        """Shows the main screen of one of our apps (its plugin folder name), from the main menu."""
+        tiles.go_home(self.scratch)
+        before = self.frame()
+        guest.ssh(": > %s; echo 'app %s' > %s" % (UILAB_LOG, plugin, REQUEST_FILE), capture=True)
+        deadline, answer = time.time() + OPEN_APP_TIMEOUT_S, ""
+        while time.time() < deadline and not answer.strip():   # home redraws by itself: answer first
+            time.sleep(0.4)
+            answer = guest.ssh("grep '^.*app %s -> ' %s" % (plugin, UILAB_LOG), capture=True).stdout or ""
+        while time.time() < deadline and tiles.changed_slot(before, tiles.grab(self.scratch)) is None:
+            time.sleep(0.4)
+        if not answer.strip().endswith("-> 1"):
+            sys.exit("%s did not open: %s" % (plugin, answer.strip() or "UiLab 0.2.17 or later is not loaded"))
+        self.frame()
+
     def open(self, key, *entries):
-        """Presses a key (m = main menu, o = options) and then one entry per list on the way."""
-        tiles.drive("key:%s" % key)
+        """Presses a key (m = main menu, o = options) and then one entry per list on the way; ("app", plugin) opens
+        an app of ours instead."""
+        if key == APP:
+            self.open_app(entries[0])
+            return
+        if key == HOME_KEY:
+            tiles.go_home(self.scratch)
+        else:
+            tiles.drive("key:%s" % key)
         self.frame()
         for entry in entries:
             self.choose(entry)

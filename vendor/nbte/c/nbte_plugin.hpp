@@ -13,7 +13,7 @@
 //   nbte::onScreen(app, 10, bmw::kHandlerShown, fn)  hmiState 10 shown / hidden (kHandlerFocus: focus): void fn(bool)
 //   static nbte::Timer tick; tick.start(app, 500, fn)  fn() once after 500 ms on the app thread; start again in fn
 //                                                    to repeat; tick.stop() makes the pending call a no-op
-//   nbte::showPng(app, 51, png, size)           PNG bytes -> raImageModel 51; keep png alive until the next call
+//   nbte::showPng(app, 51, png, size)           PNG bytes -> raImageModel 51 (the bytes are copied)
 //   nbte::app()                                 the live PluginApp between start() and finalize, else 0
 //
 // One plugin per library and one translation unit including this header with NBTE_PLUGIN (the other files of the
@@ -75,15 +75,16 @@ inline void onScreen(bmw::PluginApp* app, unsigned stateId, unsigned type, Scree
     app->addHandler(stateId, type, d);
 }
 
-// bmw::Image has no known size or destructor in the ABI: build it in place in a heap block of kImageStorage, as
-// apps/heroswap does. The block stays (256 bytes per update), and the Image only points at png: the caller keeps
-// the bytes until the next update of the same model.
+// The picture is copied on its way to the HMI: png may be reused or freed when this returns. png = 0 shows nothing.
+// Every update costs the HMI a decode on its own thread: at most a few a second (docs/rendering.md, route B).
 inline void showPng(bmw::PluginApp* app, unsigned modelId, const unsigned char* png, unsigned size) {
     static const unsigned char kEmpty[1] = {0};
-    void* memory = ::operator new(bmw::kImageStorage);
-    memset(memory, 0, bmw::kImageStorage);
+    void* memory = ::operator new(sizeof(bmw::Image));
+    memset(memory, 0, sizeof(bmw::Image));
     bmw::Image* image = new (memory) bmw::Image(png ? png : kEmpty, png ? size : 0u);
     app->updateModel(modelId, *image);
+    image->~Image();
+    ::operator delete(memory);
 }
 
 // A bmw::Runnable stand-in (vtable: ~D1, ~D0, run). The framework never deletes it: keep it static.

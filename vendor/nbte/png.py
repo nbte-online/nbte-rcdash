@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-_CHANNELS = {"rgb": (3, 2), "rgba": (4, 6)}
+_CHANNELS = {"rgb": (3, 2), "rgba": (4, 6), "gray": (1, 0), "graya": (2, 4)}  # mode: channels, PNG colour type
 
 
 def _chunk(kind, body):
@@ -10,7 +10,7 @@ def _chunk(kind, body):
 
 
 def encode(width, height, pixels, mode="rgb"):
-    """PNG bytes for 8-bit RGB or RGBA pixels, rows top to bottom."""
+    """PNG bytes for 8-bit pixels of a mode (rgb, rgba, gray, graya), rows top to bottom."""
     channels, colour_type = _CHANNELS[mode]
     stride = width * channels
     if len(pixels) < stride * height:
@@ -29,7 +29,7 @@ def crop(width, pixels, box, mode="rgb"):
 
 
 def decode(data):
-    """(width, height, mode, pixels) of an 8-bit, non-interlaced RGB or RGBA PNG; ValueError for anything else."""
+    """(width, height, mode, pixels) of an 8-bit, non-interlaced, non-palette PNG; ValueError for others."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
     width, height, depth, colour_type, _, _, interlace = struct.unpack_from(">IIBBBBB", data, 16)

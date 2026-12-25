@@ -59,7 +59,7 @@ extern "C" __attribute__((visibility("default"))) void header_probe(bmw::PluginA
         standalone.m_obj = 0;
     }
     bmw::DataTableBase table(&map, 1);
-    unsigned char imageMem[bmw::kImageStorage];
+    unsigned char imageMem[sizeof(bmw::Image)];
     bmw::Image* image = new (imageMem) bmw::Image(bytes, sizeof bytes);
     bmw::TextID textId(1);
     bmw::ImageID imageId(1);
@@ -86,6 +86,7 @@ extern "C" __attribute__((visibility("default"))) void header_probe(bmw::PluginA
     app->updateModel(1, text);
     app->updateModel(1, table);
     app->updateModel(1, *image);
+    image->~Image();
     app->updateModel(1, textId);
     app->updateModel(1, imageId);
     app->updateModel(1, 1);

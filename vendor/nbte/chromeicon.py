@@ -6,7 +6,6 @@ as a round tube (light from the upper left, a small highlight), the inside gets 
 Pure stdlib.
 
     picture_png("apps")                  PNG bytes of a 200 x 200 tile picture for an <imageIdModel> or a pad cell
-    picture_png("apps", swap_rb=True)    for the HMI plugin image path, which shows red and blue exchanged
     NAMES                                the pictures this module draws
 
 Our own drawings, not BMW artwork.
@@ -42,7 +41,18 @@ def apps_shape(x, y):
     return best
 
 
-NAMES = {"apps": apps_shape}
+def browser_shape(x, y):
+    """Signed distance of a globe: a ring with an equator and a meridian ellipse inside, and the globe's centre."""
+    cx, cy, radius = 100.0, 92.0, 72.0
+    ring = math.hypot(x - cx, y - cy) - radius
+    equator = abs(y - cy) if abs(x - cx) <= radius else 1e9
+    ex, ey = (x - cx) / 32.0, (y - cy) / radius
+    meridian = abs(math.hypot(ex, ey) - 1.0) * 32.0
+    # inside the ring the lines carve the glass: the tube follows them as it follows the ring
+    return max(ring, -min(equator, meridian)), cx, cy
+
+
+NAMES = {"apps": apps_shape, "browser": browser_shape}
 
 
 def tube(shape, x, y, distance):
@@ -114,12 +124,10 @@ def render(name, size=SIZE):
     return rows
 
 
-def picture_png(name, size=SIZE, swap_rb=False):
+def picture_png(name, size=SIZE):
     """PNG bytes of the named picture on transparent background."""
     pixels = bytearray()
     for row in render(name, size):
         for r, g, b, a in row:
-            if swap_rb:
-                r, b = b, r
             pixels.extend((int(r + 0.5), int(g + 0.5), int(b + 0.5), int(a * 255 + 0.5)))
     return png.encode(size, size, bytes(pixels), mode="rgba")

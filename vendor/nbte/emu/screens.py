@@ -24,6 +24,7 @@ picture per page, a page being a menu path and the controller steps after it (nb
 
 A part of the screen that shows data changing on purpose (an app's version label) is left out of the comparison
 with "--ignore x0,y0,x1,y1" on the command line (picture pixels, the status bar not counted); it can be repeated.
+"--ignore 2:x0,y0,x1,y1" leaves the box out of the second page only.
 
 The HMI remembers the cursor of every screen, so a page whose steps count rows starts with screens.TOP. A page
 without a path goes on from the page before it (a walk from the main menu costs about a minute). The paths
@@ -38,6 +39,7 @@ from nbte.emu import menu, tiles
 
 TOP = "top"                             # page step: wind the cursor to the first row (the HMI remembers it per screen)
 PAGE_WAIT_S = 4                         # an app's helper has answered and the labels are filled by then
+PAGE_TIMEOUT_S = 25                     # with a golden picture: how long a page may take to look like it
 OPEN_TIMEOUT_S = 12                     # an app that polls every 5 s has opened and filled its screen by then
 SCREEN_TOP = tiles.TILE_TOP             # first row below the status bar
 
@@ -66,17 +68,49 @@ def shown(guest, case, apply, open_screen, scratch):
     return tiles.settled(scratch)
 
 
+def page_boxes(boxes, index):
+    """The boxes (x0, y0, x1, y1) that hold for one page; a box with a fifth value is for that page (from 1) only."""
+    return [box[:4] for box in boxes if len(box) == 4 or box[4] == index + 1]
+
+
 def sheet_boxes(boxes, pictures):
-    """The picture boxes (x0, y0, x1, y1) moved to every picture of the column (pictures are equally high)."""
+    """The picture boxes moved to their pages of the column (pictures are equally high), see page_boxes."""
     height = pictures[0][1]
     return [(x0, y0 + index * height, x1, y1 + index * height)
-            for index in range(len(pictures)) for x0, y0, x1, y1 in boxes]
+            for index in range(len(pictures)) for x0, y0, x1, y1 in page_boxes(boxes, index)]
+
+
+def golden_page(golden, index, count):
+    """(width, height, mode, pixels) of one of `count` equally high pages of a golden sheet, None without a golden."""
+    if not golden:
+        return None
+    with open(golden, "rb") as source:
+        width, height, mode, pixels = png.decode(source.read())
+    page = height // count
+    return width, page, mode, png.crop(width, pixels, (0, index * page, width, (index + 1) * page), mode)[2]
+
+
+def page_picture(walk, expected, ignore):
+    """(picture, seconds) of the page on screen. With an expected picture it is awaited: a slow screen is not taken
+    for a wrong one, and the seconds tell how slow it was. The last picture comes back when it never appears."""
+    started = time.time()
+    time.sleep(1 if expected else PAGE_WAIT_S)
+    while True:
+        picture = below_status_bar(walk.frame())
+        waited = time.time() - started
+        if not expected or waited > PAGE_TIMEOUT_S:
+            return picture, waited
+        share = tiles.different_share(expected, (picture[0], picture[1], expected[2], picture[2]), ignore)
+        if share <= tiles.CHECK_MAX_DIFFERENT:
+            return picture, waited
+        time.sleep(0.5)
 
 
 def compare_or_save(pictures, out, golden, ignore):
     """Saves the column to `out`, or compares it with `golden` leaving the `ignore` boxes out."""
     if golden:
-        tiles.check(column(pictures), golden, out, ignore=sheet_boxes(ignore, pictures))
+        tiles.check(column(pictures), golden, out, ignore=sheet_boxes(ignore, pictures),
+                    page_height=pictures[0][1])
     else:
         tiles.save(out, column(pictures))
 
@@ -102,6 +136,16 @@ def write_text(guest, path, text):
     guest.run("{ %s; } > %s" % (lines, path))
 
 
+def request_screen(guest, path):
+    """Creates the request file and waits until the app has taken (removed) it. Without the wait an app that no longer
+    polls leaves another screen in the pictures, and an update of the golden would keep that screen as the right one."""
+    guest.run(": > %s" % path)
+    guest.run("for n in %s; do [ -f %s ] || break; sleep 1; done; [ ! -f %s ]"
+              % (" ".join(str(n) for n in range(OPEN_TIMEOUT_S)), path, path),
+              failed="the app did not take the request %s in %d s: is it running, does its timer still tick?"
+              % (path, OPEN_TIMEOUT_S))
+
+
 def text_review(state_dir, texts, out, golden=None, scratch_root=None, ignore=()):
     """Sheet of the screen for (name, screen text) or (name, screen text, request file) entries; the request file
     names the screen the app shows ("open" when left out). The app's daemon is on hold meanwhile."""
@@ -117,7 +161,7 @@ def text_review(state_dir, texts, out, golden=None, scratch_root=None, ignore=()
     guest.run("mkdir -p %s; : > %s/hold" % (state_dir, state_dir))
     try:
         review([{"state": entry[0]} for entry in texts], apply,
-               lambda guest: guest.run(": > %s/%s" % (state_dir, request[0])), out, golden=golden,
+               lambda guest: request_screen(guest, "%s/%s" % (state_dir, request[0])), out, golden=golden,
                scratch_root=scratch_root, ignore=ignore)
     finally:
         guest.run("rm -f %s/hold" % state_dir)
@@ -128,11 +172,13 @@ def ignore_boxes(argv):
     """The boxes of every "--ignore x0,y0,x1,y1" of a review command line (picture pixels, x1 and y1 excluded).
 
     A region that is drawn from data that changes on purpose (the version label of an app) is given here, so
-    a new version does not fail the check; every other pixel is still compared."""
+    a new version does not fail the check; every other pixel is still compared. "N:x0,y0,x1,y1" is for page N only
+    and comes back with N as the fifth value."""
     boxes = []
     for at, word in enumerate(argv[:-1]):
         if word == "--ignore":
-            boxes.append(tuple(int(value) for value in argv[at + 1].split(",")))
+            page, _, box = argv[at + 1].rpartition(":")
+            boxes.append(tuple(int(value) for value in box.split(",")) + ((int(page),) if page else ()))
     return boxes
 
 
@@ -160,9 +206,9 @@ def menu_review(pages, out, golden=None, scratch_root=None, ignore=()):
                     walk.wind_up()
                 else:
                     walk.step(step)
-            time.sleep(PAGE_WAIT_S)
-            pictures.append(below_status_bar(walk.frame()))
-            print("%2d  %s" % (index + 1, name))
+            picture, waited = page_picture(walk, golden_page(golden, index, len(pages)), page_boxes(ignore, index))
+            pictures.append(picture)
+            print("%2d  %s%s" % (index + 1, name, ", %.0f s" % waited if golden else ""))
     tiles.drive(tiles.HOME)
     compare_or_save(pictures, out, golden, ignore)
 

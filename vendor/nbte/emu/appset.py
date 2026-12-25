@@ -1,7 +1,8 @@
 """The set of plugin apps the emulator boots with, kept between restarts.
 
 The guest's plugin folder is a RAM disk filled at boot from one host folder. Without a saved set that folder is the
-repository's packages (every app built here). After `save` it is a composed folder holding exactly the apps that
+repository's packages: every app built here except the very large ones
+(LARGE_APP_BYTES). After `save` it is a composed folder holding exactly the apps that
 were installed in the guest at that moment:
 
   * an app that packages has is taken from there at every boot, so a new build is never shadowed by a copy;
@@ -17,6 +18,9 @@ import re
 import shutil
 
 APP_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]{1,23}$")
+# The apps travel in the guest's boot image, and with an image over 248 MiB the guest stops before its first console
+# line (measured 2026-12-24: 247.1 MiB boots, 248.4 MiB does not). One app of tens of megabytes uses up that room.
+LARGE_APP_BYTES = 8 << 20
 GUEST_PLUGINS = "/var/opt/hmi/data/ID5/Plugins"
 
 
@@ -47,6 +51,11 @@ class Store:
     def helpers(self):
         return sorted(name for name in os.listdir(self.catalog)
                       if name.startswith("_") and os.path.isdir(os.path.join(self.catalog, name)))
+
+    def too_large(self):
+        """Apps of the catalog left out of the default boot set; install them into the running emulator instead."""
+        return sorted(name for name in os.listdir(self.catalog)
+                      if APP_NAME.match(name) and folder_bytes(os.path.join(self.catalog, name)) > LARGE_APP_BYTES)
 
     def save(self, installed, fetch):
         """Remembers the installed apps; fetch(name, folder) copies an app the catalog does not have out of the guest.
@@ -83,14 +92,18 @@ class Store:
             os.unlink(self.list_file)
 
     def compose(self):
-        """The folder to boot with: the catalog itself without a saved set, else boot/ brought up to date.
+        """The folder to boot with: the catalog itself if nothing is saved or left out, else a fresh boot/.
 
         Files that did not change are left alone (their times too), so an unchanged set does not look new to the
         emulator's image build. Returns (folder, names of saved apps that have no files any more).
         """
         names = self.names()
         if names is None:
-            return self.catalog, []
+            large = self.too_large()
+            if not large:
+                return self.catalog, []
+            names = sorted(name for name in os.listdir(self.catalog) if APP_NAME.match(name) and name not in large
+                           and os.path.isdir(os.path.join(self.catalog, name)))
         wanted, missing = {}, []
         for name in names:
             source = self.source_of(name)
@@ -107,6 +120,11 @@ class Store:
         for name, source in wanted.items():
             mirror(source, os.path.join(self.boot, name))
         return self.boot, missing
+
+
+def folder_bytes(folder):
+    """Size of all files below a folder; 0 when it is not a folder."""
+    return sum(os.path.getsize(os.path.join(root, name)) for root, _, names in os.walk(folder) for name in names)
 
 
 def mirror(source, target):

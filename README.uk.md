@@ -1,15 +1,21 @@
-# nbte-rcdash
+# RCDash
 
-RCDash: Дані RaceChrono на екрані iDrive.
+## Стан (2026-12-20)
 
-English: [README.md](README.md)
+- Лише емулятор (1.2.0): екран у всіх шести станах приймача. На авто ще не запускався.
 
-![Апка в емуляторі](screenshot.png)
+## Що робить
 
-Частина [nbte.online](https://nbte.online) — застосунки й встановлювач застосунків для головних блоків BMW NBT Evo (ID5/ID6). SSH на блоці відкриває власник: тут ніщо не обходить підписи BMW і не створює та не патчить FSC-коди, а кожен запис у блок спершу робить бекап.
+[English](README.md)
 
-Зібрано на [nbte-sdk](https://github.com/nbte-online/nbte-sdk); інструменти розробника: [nbte-devtools](https://github.com/nbte-online/nbte-devtools); тест без авто: [nbte-emulator](https://github.com/nbte-online/nbte-emulator).
+RCDash читає необов’язкові налаштування з `/var/opt/rcdash/rcdash.conf`, по одному на рядок.
+Вкажіть `serial=auto`, `serial=none` або шлях до пристрою та `udp_port=50010` (0 вимикає UDP).
 
-## Ліцензія
+Коли плагін HMI знаходить сервер, він копіює старий файл із теки плагіна, якщо збереженого файлу ще немає.
+Запустіть оновлений плагін хоча б раз перед наступною заміною його теки. Збережена копія має пріоритет
+і залишається після перезапуску HMI, перезавантаження й оновлення плагіна. При ручному запуску сервера
+інший файл можна вказати через `--conf FILE`.
 
-PolyForm Noncommercial 1.0.0 (LICENSE.md): вільно для особистого, хобі, дослідницького та іншого некомерційного використання. Для комерційного потрібна окрема ліцензія: dev@nbte.online. Копія SDK у `vendor/nbte` — MIT ([nbte-sdk](https://github.com/nbte-online/nbte-sdk)).
+## Контакт
+
+Питання, ідеї, помилки: info@nbte.online. Встановити застосунки в авто: [nbte.online](https://nbte.online).

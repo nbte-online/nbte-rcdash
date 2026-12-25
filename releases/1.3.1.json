@@ -1,0 +1,15 @@
+{
+  "name": "RCDash",
+  "version": "1.3.1",
+  "sha256": "bff798efaebceb23013dc294a5f1a9e08a00e9ee2b2b4eae5c2a725a5835da03",
+  "bytes": 41875,
+  "files": 6,
+  "released": "2026-12-23",
+  "notes": [
+    "Keeps working after the head unit's network restarts"
+  ],
+  "requires": [
+    "apps-menu"
+  ],
+  "commit": "f4bb7d1e583457bc7ce121856de95331c18b4309"
+}

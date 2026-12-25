@@ -17,6 +17,10 @@
 
 #include "nbte_draw.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define NBTE_TTF_MAX_POINTS 1500
 #define NBTE_TTF_MAX_EDGES 4096
 #define NBTE_TTF_SLOTS 512
@@ -57,5 +61,9 @@ int nbte_ttf_descent(const NbteFont *f, int size);   /* below the baseline, pixe
 int nbte_ttf_glyph(const NbteFont *f, uint32_t cp);
 /* Next code point of a UTF-8 string; advances *s. Invalid bytes give U+FFFD. */
 uint32_t nbte_utf8_next(const char **s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

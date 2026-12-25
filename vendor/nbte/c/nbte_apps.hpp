@@ -13,6 +13,11 @@
  *      screen (3), which has no list for a row but is a valid parent, so Back returns to the previous screen:
  *        <pluginApp applicationType="Custom" insertStateID="3" entryButtonFocusID="..." ...>
  *
+ *      An app that must also work on a unit without "Apps" hooks its entry to the ConnectedDrive apps menu instead
+ *      (insertAfterFocusID="7514" insertStateID="50") and calls, in its start function,
+ *        nbte::showEntryWithoutApps(app, 1)   // 1 = the id of its <entryButton>
+ *      so the row is there only while "Apps" is not installed.
+ *
  *   4. to be listed in "Apps", its nbtapp.ini (installed next to the plugin) says so; the row shows its title:
  *        title=RaceChrono Display
  *        apps_list=yes                       (first: the row goes on top, App Installer uses it)
@@ -21,6 +26,8 @@
  *        if (!nbte::openApp("RCDash")) ...   // false: the app is not installed, or it has no NBTE_OPEN_SCREEN
  *        nbte::ListedApp rows[24];
  *        unsigned n = nbte::listApps(rows, 24);   // installed apps with apps_list, "first" ones on top, then by title
+ *
+ * An app made of web pages (web=index.html in nbtapp.ini) needs none of 1-3: openApp shows it in Browser's screen.
  *
  * The name is the plugin folder name; the library is looked up in the folders the HMI loads plugins from.
  *
@@ -38,6 +45,7 @@
 #ifndef NBTE_APPS_HPP
 #define NBTE_APPS_HPP
 
+#include "bmw_pluginapp.hpp"
 #include "qnxmini.h"
 
 #define NBTE_OPEN_SCREEN_SYMBOL "nbte_open_screen"
@@ -69,6 +77,12 @@ inline bool appInstalled(const char* name) {
     return appLibrary(name, path, sizeof path);
 }
 
+/* The app's own menu row, shown only on a unit that has no "Apps" to open the app from. */
+inline void showEntryWithoutApps(bmw::PluginApp* app, unsigned entryButton) {
+    bmw::Parcel visible(!appInstalled("Apps"));
+    app->setProperty(entryButton, bmw::kPropVisible, visible);
+}
+
 /* An exported symbol of another installed app's plugin, or 0 when the app or the symbol is not there. */
 inline void* appSymbol(const char* name, const char* symbol) {
     char path[160];
@@ -85,9 +99,6 @@ inline bool callApp(const char* name, const char* symbol) {
     call();
     return true;
 }
-
-/* Shows the main screen of another app (its NBTE_OPEN_SCREEN). */
-inline bool openApp(const char* name) { return callApp(name, NBTE_OPEN_SCREEN_SYMBOL); }
 
 /* One row of the "Apps" list: the plugin folder name (for openApp) and the title from its nbtapp.ini. */
 struct ListedApp {
@@ -115,6 +126,34 @@ inline bool iniValue(const char* text, const char* key, char* out, size_t size) 
     }
     return false;
 }
+
+/* A web app (web=PAGE in its nbtapp.ini, no plugin library) opens in Browser's screen: Browser finds its name here. */
+const char* const kWantPath = "/dev/shmem/browser/want";
+
+inline bool openWebApp(const char* name) {
+    char path[160], text[2048], page[64];
+    long n = 0;
+    for (int i = 0; kPluginRoots[i] && n <= 0; i++) {
+        snprintf(path, sizeof path, "%s/%s/nbtapp.ini", kPluginRoots[i], name);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        n = (long)read(fd, text, sizeof text - 1);
+        close(fd);
+    }
+    if (n <= 0) return false;
+    text[n] = 0;
+    if (!iniValue(text, "web", page, sizeof page) || !page[0]) return false;
+    int fd = open(kWantPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    write(fd, name, strlen(name));
+    close(fd);
+    if (callApp("Browser", NBTE_OPEN_SCREEN_SYMBOL)) return true;
+    unlink(kWantPath);                           // Browser is not installed
+    return false;
+}
+
+/* Shows the main screen of another app (its NBTE_OPEN_SCREEN), or its page when it is a web app. */
+inline bool openApp(const char* name) { return callApp(name, NBTE_OPEN_SCREEN_SYMBOL) || openWebApp(name); }
 
 inline int compareTitles(const char* a, const char* b) {
     for (;; a++, b++) {

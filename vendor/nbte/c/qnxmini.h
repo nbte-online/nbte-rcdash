@@ -149,6 +149,7 @@ int pipe(int fds[2]);
 #define QM_PROT_WRITE  0x0200
 #define QM_PROT_EXEC   0x0400
 #define QM_MAP_PRIVATE 0x0002
+#define QM_MAP_SHARED  0x0001
 #define QM_MAP_FIXED   0x0010
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
 
@@ -181,9 +182,11 @@ typedef pthread_t qm_thread;
 #define QM_PROT_WRITE PROT_WRITE
 #define QM_PROT_EXEC PROT_EXEC
 #define QM_MAP_PRIVATE MAP_PRIVATE
+#define QM_MAP_SHARED MAP_SHARED
 #define QM_MAP_FIXED MAP_FIXED
 #define qm_errno errno
 #define QM_RTLD_NOW RTLD_NOW
+#define QM_RTLD_DEFAULT RTLD_DEFAULT
 #define QM_SIGALRM SIGALRM
 
 static inline const char *qm_dirent_name(void *ent) { return ((struct dirent *)ent)->d_name; }

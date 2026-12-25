@@ -35,7 +35,8 @@
  * 0 x 0 frame, only theme pictures show), LT_Table_ID6L_Nav_Pad (only Map_Graphic is drawn), the BON/PSS weather
  * tables (interface only, the factory asserts).
  *
- * Text: text() is rendered as Latin-1, convert UTF-8 before calling it. textId() sends an id of the app's TextDB
+ * Text: text() is rendered as Latin-1, convert UTF-8 before calling it; wtext() takes UTF-8 and is shown whole.
+ * textId() sends an id of the app's TextDB
  * zip instead: the HMI shows it in its own language and any script of the UTF-8 "<lang>.txt" renders (Cyrillic
  * verified). Lines clip without an ellipsis; measured room: about 12 characters on the two Com_Pad_NoCall lines
  * beside a 3-character number, about 13 on Smartphone_Text, about 20 on NoMessage_Text (sdk/nbte/pad.py
@@ -64,6 +65,7 @@
 #define NBTE_PAD_HPP
 
 #include "bmw_pluginapp.hpp"
+#include "nbte_utf16.h"
 
 namespace nbte {
 
@@ -78,6 +80,12 @@ public:
     PadRow& text(const char* latin1) {
         const char* value = latin1 && latin1[0] ? latin1 : " ";
         return put(new bmw::Variant::ObjectContainer< bmw::BasicString<char> >(bmw::BasicString<char>(value)));
+    }
+    /* UTF-8 text sent as a UTF-16 string: the HMI shows it whole, Cyrillic too (no Latin-1 conversion). */
+    PadRow& wtext(const char* utf8) {
+        unsigned short value[128];
+        nbte_utf16(utf8 && utf8[0] ? utf8 : " ", value, 128);
+        return put(new bmw::Variant::ObjectContainer< bmw::BasicString<unsigned short> >(value));
     }
     /* A text of the app's TextDB zip (manifest TextDBFile): the HMI picks the language and it is not limited to
      * Latin-1. */

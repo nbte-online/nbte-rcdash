@@ -34,6 +34,8 @@ typedef struct {
 int nbte_screen_open(NbteScreen *s, int w, int h, int x, int y);
 /* the same, the window named as ILM surface `surface` (> 0) so nbte_overlay can show it in place of the HMI */
 int nbte_screen_open_as(NbteScreen *s, int w, int h, int x, int y, int surface);
+/* the size of the head unit's display (largest up to 1920x1080): 0, or -1 with *w, *h left as they were */
+int nbte_screen_display_size(int *w, int *h);
 void nbte_screen_present(NbteScreen *s);
 void nbte_screen_visible(NbteScreen *s, int on);
 

@@ -111,8 +111,9 @@ inline bool tileStateSiteOk(unsigned word) {
 
 /* Copies one code page, sets `count` words on it (addresses in `where`, values in `value`), maps the copy over the
  * original in one call (other threads never see a hole). The RAM file is unlinked at once: the mapping keeps it
- * alive. */
-inline int remapCodeWords(unsigned page, const unsigned* where, const unsigned* value, unsigned count) {
+ * alive. `prot` is the protection of the new mapping (a data page needs QM_PROT_READ | QM_PROT_WRITE). */
+inline int remapCodeWords(unsigned page, const unsigned* where, const unsigned* value, unsigned count,
+                          int prot = QM_PROT_READ | QM_PROT_EXEC) {
     static unsigned char copy[kTileStatePage];
     memcpy(copy, reinterpret_cast<void*>(page), kTileStatePage);
     for (unsigned i = 0; i < count; i++)
@@ -121,7 +122,7 @@ inline int remapCodeWords(unsigned page, const unsigned* where, const unsigned* 
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return -1;
     bool written = write(fd, copy, kTileStatePage) == (ssize_t)kTileStatePage;
-    void* mapped = written ? mmap(reinterpret_cast<void*>(page), kTileStatePage, QM_PROT_READ | QM_PROT_EXEC,
+    void* mapped = written ? mmap(reinterpret_cast<void*>(page), kTileStatePage, prot,
                                   QM_MAP_PRIVATE | QM_MAP_FIXED, fd, 0) : 0;
     close(fd);
     unlink(path);

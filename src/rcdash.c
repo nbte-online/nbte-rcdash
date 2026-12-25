@@ -20,8 +20,7 @@
 #include "rcd_net.h"
 #include "rcd_line.h"
 
-#define RCD_VERSION "1.2.0"
-#define MAX_UDP 4
+#define RCD_VERSION "1.3.1"
 
 typedef struct {
     int fd;
@@ -34,8 +33,6 @@ static char g_state[160] = "/dev/shmem/rcdash";
 static char g_serial_conf[96] = "auto";
 static unsigned g_udp_port = 50010;
 static Src g_serial = {-1, "", "", 0};
-static Src g_udp[MAX_UDP];
-static int g_nudp;
 static RcdFrame g_frame;
 static int g_have_frame;
 static long g_last_rx = -1;
@@ -67,6 +64,13 @@ static void logf_(const char *fmt, ...) {
     }
     write(2, line, (size_t)n);
 }
+
+#define NBTE_UDP_LOG logf_
+#define NBTE_UDP_ADDR rcd_sockaddr
+#define NBTE_UDP_ERRNO RCD_ERRNO
+#include "nbte_udp.h"
+static NbteUdp g_udp;                                   /* the port on every network stack */
+static Src g_udp_src[NBTE_UDP_MAX];                     /* what each of its sockets receives */
 
 static int read_small(const char *path, char *buf, int cap) {
     int fd = open(path, O_RDONLY);
@@ -211,49 +215,6 @@ static void serial_close(const char *why) {
     g_serial.fd = -1;
 }
 
-/* ---- UDP on every io-pkt instance (default + /<prefix>/dev/socket; in the emulator the network is on /idrive) -- */
-static void udp_open_all(void) {
-    char socks[MAX_UDP][64];
-    int n = 0;
-    socks[n++][0] = 0;
-#ifdef QNX_TARGET
-    DIR *d = opendir("/");
-    if (d) {
-        void *ent;
-        char p[160];
-        while ((ent = readdir(d)) && n < MAX_UDP) {
-            const char *name = qm_dirent_name(ent);
-            if (name[0] == '.' || !strcmp(name, "dev") || !strcmp(name, "proc") || !strcmp(name, "net")) continue;
-            snprintf(p, sizeof p, "/%s/dev/socket", name);
-            if (access(p, 0) == 0) snprintf(socks[n++], 64, "/%s", name);
-        }
-        closedir(d);
-    }
-#endif
-    for (int i = 0; i < n && g_nudp < MAX_UDP; i++) {
-#ifdef QNX_TARGET
-        if (socks[i][0]) setenv("SOCK", socks[i], 1); else unsetenv("SOCK");
-#endif
-        int fd = socket(AF_INET, SOCK_DGRAM, 0);
-        if (fd < 0) continue;
-        int one = 1;
-        struct sockaddr_in a;
-        rcd_sockaddr(&a, INADDR_ANY, g_udp_port);
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0) {
-            logf_("udp %u on %s: errno %d", g_udp_port, socks[i][0] ? socks[i] : "default stack", RCD_ERRNO);
-            close(fd);
-            continue;
-        }
-        logf_("udp %u on %s", g_udp_port, socks[i][0] ? socks[i] : "default stack");
-        memset(&g_udp[g_nudp], 0, sizeof g_udp[0]);
-        g_udp[g_nudp++].fd = fd;
-    }
-#ifdef QNX_TARGET
-    unsetenv("SOCK");
-#endif
-}
-
 /* ---- commands ----------------------------------------------------------------------------------------------- */
 static int pid_running(int *pid_out) {
     char path[200], buf[32];
@@ -285,6 +246,44 @@ static int cmd_status(void) {
     return running ? 0 : 1;
 }
 
+/* One round: waits up to 250 ms for the serial port or a UDP socket and reads what came. */
+static void poll_sources(long now) {
+    struct pollfd pfd[1 + NBTE_UDP_MAX];
+    int slot_of[1 + NBTE_UDP_MAX];                           /* -1 = the serial port */
+    unsigned n = 0;
+    if (g_serial.fd >= 0) { pfd[n].fd = g_serial.fd; slot_of[n] = -1; n++; }
+    nbte_udp_retry(&g_udp, now);
+    for (int i = 0; i < g_udp.count; i++)
+        if (g_udp.slot[i].fd >= 0) { pfd[n].fd = g_udp.slot[i].fd; slot_of[n] = i; n++; }
+    for (unsigned i = 0; i < n; i++) { pfd[i].events = RCD_POLLIN; pfd[i].revents = 0; }
+    int r = n ? poll(pfd, n, 250) : (usleep(250000), 0);
+    if (r < 0 && RCD_ERRNO != RCD_EINTR) usleep(100000);
+    for (unsigned i = 0; r > 0 && i < n; i++) {
+        if (!pfd[i].revents) continue;
+        char data[512];
+        Src *s = slot_of[i] < 0 ? &g_serial : &g_udp_src[slot_of[i]];
+        if (s == &g_serial) {
+            ssize_t k = read(s->fd, data, sizeof data);
+            if (k > 0) feed(s, data, (int)k);
+            else if (k == 0 || (RCD_ERRNO != RCD_EAGAIN && RCD_ERRNO != RCD_EINTR)) serial_close(k == 0 ? "end of file" : "read error");
+        } else {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            ssize_t k = recvfrom(pfd[i].fd, data, sizeof data, 0, (struct sockaddr *)&from, &fl);
+            if (k > 0) {
+                char ip[20];
+                rcd_ntoa(from.sin_addr.s_addr, ip, sizeof ip);
+                snprintf(s->name, sizeof s->name, "UDP %s", ip);
+                s->len = 0;                                  /* a datagram holds whole lines */
+                feed(s, data, (int)k);
+                feed(s, "\n", 1);
+            } else if (k < 0) {
+                nbte_udp_failed(&g_udp, slot_of[i], now);
+            }
+        }
+    }
+}
+
 static int cmd_serve(const char *conf) {
     char path[200], buf[32];
     mkdir(g_state, 0775);
@@ -295,44 +294,14 @@ static int cmd_serve(const char *conf) {
     write_atomic(path, buf);
     conf_load(conf);
     logf_("rcdash " RCD_VERSION " start: serial=%s udp_port=%u", g_serial_conf, g_udp_port);
-    if (g_udp_port) udp_open_all();
+    if (g_udp_port) nbte_udp_open(&g_udp, g_udp_port);
     write_screen();
 
     long last_scan = 0, last_sec = (long)time(0);
     for (;;) {
         long now = (long)time(0);
         if (g_serial.fd < 0 && now != last_scan) { last_scan = now; serial_try_open(); }
-
-        struct pollfd pfd[1 + MAX_UDP];
-        Src *who[1 + MAX_UDP];
-        unsigned n = 0;
-        if (g_serial.fd >= 0) { pfd[n].fd = g_serial.fd; who[n] = &g_serial; n++; }
-        for (int i = 0; i < g_nudp; i++) { pfd[n].fd = g_udp[i].fd; who[n] = &g_udp[i]; n++; }
-        for (unsigned i = 0; i < n; i++) { pfd[i].events = RCD_POLLIN; pfd[i].revents = 0; }
-        int r = n ? poll(pfd, n, 250) : (usleep(250000), 0);
-        if (r < 0 && RCD_ERRNO != RCD_EINTR) usleep(100000);
-        for (unsigned i = 0; r > 0 && i < n; i++) {
-            if (!pfd[i].revents) continue;
-            char data[512];
-            Src *s = who[i];
-            if (s == &g_serial) {
-                ssize_t k = read(s->fd, data, sizeof data);
-                if (k > 0) feed(s, data, (int)k);
-                else if (k == 0 || (RCD_ERRNO != RCD_EAGAIN && RCD_ERRNO != RCD_EINTR)) serial_close(k == 0 ? "end of file" : "read error");
-            } else {
-                struct sockaddr_in from;
-                socklen_t fl = sizeof from;
-                ssize_t k = recvfrom(s->fd, data, sizeof data, 0, (struct sockaddr *)&from, &fl);
-                if (k > 0) {
-                    char ip[20];
-                    rcd_ntoa(from.sin_addr.s_addr, ip, sizeof ip);
-                    snprintf(s->name, sizeof s->name, "UDP %s", ip);
-                    s->len = 0;                                  /* a datagram holds whole lines */
-                    feed(s, data, (int)k);
-                    feed(s, "\n", 1);
-                }
-            }
-        }
+        poll_sources(now);
         now = (long)time(0);
         if (now != last_sec) {                                   /* once a second: rate and "no data for N s" */
             g_rate = now - last_sec == 1 ? g_count : 0;
@@ -351,7 +320,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--conf") && i + 1 < argc) snprintf(conf, sizeof conf, "%s", argv[++i]);
         else { printf("unknown option %s\n", argv[i]); return 64; }
     }
-    if (!conf[0]) path_in_state(conf, sizeof conf, "rcdash.conf");
+    if (!conf[0]) {
+        if (!strcmp(g_state, "/dev/shmem/rcdash"))
+            snprintf(conf, sizeof conf, "/var/opt/rcdash/rcdash.conf");
+        else path_in_state(conf, sizeof conf, "rcdash.conf");
+    }
     if (!strcmp(cmd, "serve")) return cmd_serve(conf);
     if (!strcmp(cmd, "stop")) return cmd_stop();
     if (!strcmp(cmd, "status")) return cmd_status();

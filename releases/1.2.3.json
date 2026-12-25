@@ -1,0 +1,14 @@
+{
+  "name": "RCDash",
+  "version": "1.2.3",
+  "sha256": "27b145b45dcd40eb4e0f1dd3b21eaacdc3dc01aaf318d83e3e4e0da85e2d34cc",
+  "bytes": 40152,
+  "files": 6,
+  "released": "2026-12-16",
+  "notes": [
+    "Shown to admins only for now"
+  ],
+  "requires": [
+    "apps-menu"
+  ]
+}

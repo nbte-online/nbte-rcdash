@@ -23,7 +23,7 @@ MAX_FUNCTION = 60
 BASELINE_NAME = "lint-baseline.txt"
 DEFAULT_ROOTS = ("apps", "sdk", "devtools", "tools", "installer", "emulator")
 SKIP_DIRS = {".git", "build", "vendor", "node_modules", "__pycache__", "work", "local", "packages", "releases",
-             "dist", ".venv", ".venv-gui", "third_party"}
+             "dist", ".venv", ".venv-gui", "third_party", "third_party-build"}
 C_SUFFIXES = (".c", ".h", ".cpp", ".hpp", ".ino")
 SUFFIXES = C_SUFFIXES + (".py", ".js", ".sh")
 # Names that frameworks call by name: unittest, http.server, ast.NodeVisitor.

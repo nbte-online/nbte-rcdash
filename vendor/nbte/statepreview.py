@@ -82,13 +82,15 @@ def validate(app, errors):
     targets = identifiers(app.findall("hmiStates/*"), "state", errors)
     targets |= identifiers(app.iter("pad"), "pad", errors)   # a focusEvent may open a home card (pad) too
     identifiers(app.findall("events/*"), "event", errors)
-    identifiers(app.findall("hmiStates/*/components/*"), "component", errors)
+    components = identifiers(app.findall("hmiStates/*/components/*"), "component", errors)
     for node in app.iter():
         name = f"{node.tag} {node.get('id', '?')}"
         if node.tag in ("hmiAction", "focusEvent", "popupEvent") and "target" not in node.attrib:
             errors.append(f"{name}: missing target")
         for key, value in node.items():
-            if key in ("target", "parentId"):
+            if key == "target" and node.tag == "focusEvent":
+                known = targets | components   # a focusEvent may focus a component, e.g. a list (UiLab ring lab)
+            elif key in ("target", "parentId"):
                 known = targets
             elif key == "model" or key.endswith("Model"):
                 known = models

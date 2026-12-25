@@ -10,7 +10,7 @@ TARGET picks the display(s): cluster, hud, both (6WB, default both) or 6wa. Arro
 
 Profiles (handles, plane geometry, text encoding) differ per cluster generation:
   6WB      instance 0, nav area 0x17, distance/unit 0x1B/0x1C, plane 0x20 (0x1F is its hidden twin), 221 x 158 px,
-           text encoding 01 = ISO-8859-15 with one NUL.
+           text encoding 00 = UTF-16BE with 00 00, only what the 6WB font draws (WB_GLYPHS; see font_text).
   6WB HUD  instance 2, same handles, plane 120 x 72 px. Shown only with HUD navigation coded and selected.
   6WA      instance 0, frame 1, distance/unit 3/4, picture 5 (6 is its hidden twin), glyph box (20,-10)-(120,90)
            with a 4 px margin (car-tested 2026-12-10: the box (70,20)-(170,120) sat low right on the HUD; 50 px left
@@ -65,14 +65,52 @@ TEXT_LIMIT = 32    # TextareaSetText characters
 FILLED = 3         # ImageAddPolygon style
 
 
-def _latin9(value):
-    """Encoding 01: ISO-8859-15 + NUL."""
-    return b"\x01" + value.encode("iso8859_15", "replace") + b"\x00"
+# What the 6WB text font draws (BO03 firmware in the emulator, 2026-12-21: every code point sent alone as UTF-16 to
+# the street field, the frame compared with '?' and blank). Ranges (first, last); the same font serves distance
+# and unit (its comma is blank there). In: Latin, Greek, Cyrillic with Ґ, Hebrew, Arabic, Devanagari, Thai, math
+# signs, super- and subscript digits. Not in: U+02BC, ₴, arrows, CJK, emoji.
+WB_GLYPHS = ((0x20, 0x7E), (0xA0, 0xAC), (0xAE, 0x17F), (0x18F, 0x18F), (0x192, 0x192), (0x1A0, 0x1A1), (0x1AF, 0x1B0),
+             (0x218, 0x21B), (0x237, 0x237), (0x2BB, 0x2BB), (0x2C6, 0x2C7), (0x2C9, 0x2C9), (0x2D8, 0x2DD),
+             (0x37E, 0x37E), (0x384, 0x38A), (0x38C, 0x38C), (0x38E, 0x3A1), (0x3A3, 0x3CE), (0x3D1, 0x3D1),
+             (0x3D5, 0x3D5), (0x400, 0x45F), (0x490, 0x493), (0x496, 0x497), (0x49A, 0x49D), (0x4A2, 0x4A3),
+             (0x4AE, 0x4B3), (0x4B6, 0x4BB), (0x4C0, 0x4C0), (0x4D8, 0x4D9), (0x4E2, 0x4E3), (0x4E8, 0x4E9),
+             (0x4EE, 0x4EF), (0x591, 0x5A1), (0x5A3, 0x5C4), (0x5D0, 0x5EA), (0x5F0, 0x5F4), (0x60C, 0x60F),
+             (0x61B, 0x61B), (0x61F, 0x61F), (0x621, 0x63A), (0x640, 0x655), (0x660, 0x6FF), (0x900, 0x956),
+             (0x958, 0x976), (0x979, 0x97F), (0xE01, 0xE3A), (0xE3F, 0xE5B), (0x2010, 0x2016), (0x2018, 0x2027),
+             (0x2030, 0x2031), (0x2039, 0x203A), (0x2044, 0x2044), (0x2070, 0x2070), (0x2074, 0x2079),
+             (0x207B, 0x207B), (0x2080, 0x2089), (0x20AC, 0x20AC), (0x2103, 0x2103), (0x2109, 0x2109),
+             (0x2116, 0x2116), (0x2122, 0x2122), (0x2126, 0x2126), (0x2153, 0x215F), (0x2202, 0x2202),
+             (0x2206, 0x2206), (0x220F, 0x220F), (0x2211, 0x2213), (0x2215, 0x2215), (0x2219, 0x221A),
+             (0x221E, 0x221E), (0x222B, 0x222B), (0x2248, 0x2248), (0x2260, 0x2260), (0x2264, 0x2265),
+             (0x2300, 0x2305), (0x2380, 0x238B), (0x25C4, 0x25C4), (0x25CA, 0x25CA), (0xFB01, 0xFB02),
+             (0xFB50, 0xFBB1), (0xFBD3, 0xFBFF), (0xFC5E, 0xFC62), (0xFDF2, 0xFDF2), (0xFE70, 0xFE74),
+             (0xFE76, 0xFEFC))
 
 
-def _utf16(value):
+_WB_SUBSTITUTES = {"\u02bc": "\u2019"}
+
+
+def wb_glyph(c):
+    """True if the 6WB font draws the character."""
+    code = ord(c)
+    return any(first <= code <= last for first, last in WB_GLYPHS)
+
+
+def font_text(value):
+    """What the 6WB shows of a text: every character its font draws as it is (Cyrillic, Latin, Greek), the
+    Ukrainian apostrophe U+02BC as U+2019; the rest (emoji, arrows, CJK) is left out, never '?'. Twin of
+    font_text() in apps/playnav/src/pn_nav.c."""
+    return "".join(c if wb_glyph(c) else _WB_SUBSTITUTES.get(c, "") for c in value)
+
+
+def _wb16(value, limit=TEXT_LIMIT):
+    """Encoding 00 within the 6WB font: UTF-16BE of font_text + 00 00, at most limit characters."""
+    return b"\x00" + font_text(value)[:limit].encode("utf-16-be") + b"\x00\x00"
+
+
+def _utf16(value, limit=TEXT_LIMIT):
     """Encoding 00: UTF-16BE + 00 00."""
-    return b"\x00" + value.encode("utf-16-be") + b"\x00\x00"
+    return b"\x00" + value[:limit].encode("utf-16-be") + b"\x00\x00"
 
 
 def _scale(factor, dx=0.0, dy=0.0, ox=0.0, oy=0.0):
@@ -100,6 +138,7 @@ class Profile:
     instance: int
     area: int                  # whole nav area (SetVisibility)
     distance: int              # distance text
+    street: int                # street text, 0 where the field is not known (6WA)
     unit: int                  # unit text
     plane: int                 # picture we draw into and show
     twin: int                  # double-buffer partner, kept hidden
@@ -108,14 +147,22 @@ class Profile:
     emulated: bool             # True if the emulated 6WB firmware understands it
 
     def text(self, handle, value, limit=TEXT_LIMIT):
+        """The TextArea_SetText call that puts value into the text item handle, in this display's encoding."""
         # Decimal point, never comma: the 6WB distance font has no comma and the 6WA blanks the whole text.
-        value = str(value).replace(",", ".")[:limit]
-        return hudterm.TEXTAREA_SET_TEXT, struct.pack(">H", handle) + self.encode(value)
+        # Control characters are left out.
+        value = "".join(c for c in str(value).replace(",", ".") if c >= " " and c != "\x7f" and c != "\ufffd")
+        return hudterm.TEXTAREA_SET_TEXT, struct.pack(">H", handle) + self.encode(value, limit)
 
     def visibility(self, handle, on):
         return hudterm.SET_VISIBILITY, struct.pack(">HB", handle, 1 if on else 0)
 
-    def show_sequence(self, arrow, distance, unit):
+    def street_sequence(self, street):
+        """Show the street, clear it for an empty string or leave it untouched for None."""
+        if not self.street or street is None:
+            return []
+        return [self.text(self.street, street), self.visibility(self.street, bool(street))]
+
+    def show_sequence(self, arrow, distance, unit, street=None):
         """The messages that draw the arrow into the hidden plane, swap planes and show distance and unit."""
         points = self.transform(ARROWS[arrow])
         polygon = struct.pack(">HHBB", self.plane, 0, FILLED, len(points)) + b"".join(
@@ -129,18 +176,18 @@ class Profile:
                 self.visibility(self.distance, True), self.visibility(self.unit, True),
                 self.text(self.distance, distance),
                 self.text(self.unit, unit, 8),
-                self.visibility(self.area, True)]
+                self.visibility(self.area, True)] + self.street_sequence(street)
 
-    def hide_sequence(self):
-        return [self.visibility(self.area, False)]
+    def hide_sequence(self, street=False):
+        return [self.visibility(self.area, False)] + self.street_sequence("" if street else None)
 
 
 PROFILES = {
-    "6wb": Profile("6wb", hudterm.CLUSTER, area=0x17, distance=0x1B, unit=0x1C, plane=0x20, twin=0x1F,
-                   encode=_latin9, transform=lambda points: list(points), emulated=True),
-    "6wb-hud": Profile("6wb-hud", hudterm.HEAD_UP_DISPLAY, area=0x17, distance=0x1B, unit=0x1C, plane=0x20,
-                       twin=0x1F, encode=_latin9, transform=_scale(0.45, dx=10), emulated=True),
-    "6wa": Profile("6wa", hudterm.CLUSTER, area=1, distance=3, unit=4, plane=5, twin=6,
+    "6wb": Profile("6wb", hudterm.CLUSTER, area=0x17, distance=0x1B, unit=0x1C, street=0x1A, plane=0x20, twin=0x1F,
+                   encode=_wb16, transform=lambda points: list(points), emulated=True),
+    "6wb-hud": Profile("6wb-hud", hudterm.HEAD_UP_DISPLAY, area=0x17, distance=0x1B, unit=0x1C, street=0x1A,
+                       plane=0x20, twin=0x1F, encode=_wb16, transform=_scale(0.45, dx=10), emulated=True),
+    "6wa": Profile("6wa", hudterm.CLUSTER, area=1, distance=3, unit=4, street=0, plane=5, twin=6,
                    encode=_utf16, transform=_fit(24, -6, 116, 86), emulated=False),
 }
 
@@ -158,15 +205,16 @@ def profiles(target):
     return [PROFILES[name] for name in TARGETS[target]]
 
 
-def show_messages(arrow, distance, unit, target="both"):
+def show_messages(arrow, distance, unit, target="both", street=None):
     """[(instance, function, data)] for one hint on every display of the target."""
     if arrow not in ARROWS:
         raise ValueError(f"unknown arrow {arrow!r}, expected one of {', '.join(ARROWS)}")
-    return [(p.instance, fkt, data) for p in profiles(target) for fkt, data in p.show_sequence(arrow, distance, unit)]
+    return [(p.instance, fkt, data) for p in profiles(target)
+            for fkt, data in p.show_sequence(arrow, distance, unit, street)]
 
 
-def hide_messages(target="both"):
-    return [(p.instance, fkt, data) for p in profiles(target) for fkt, data in p.hide_sequence()]
+def hide_messages(target="both", street=False):
+    return [(p.instance, fkt, data) for p in profiles(target) for fkt, data in p.hide_sequence(street)]
 
 
 def c_header():
@@ -183,19 +231,24 @@ def c_header():
                  '"%s"' % name for name in names), "",
              "struct pn_arrow { unsigned char count; short points[PN_ARROW_POINTS][2]; };",
              "struct pn_profile {", "    const char *name;",
-             "    unsigned char instance, utf16;                 /* utf16: text encoding 00, else 01 (ISO-8859-15) */",
-             "    unsigned short area, distance, unit, plane, twin;",
+             "    unsigned char instance, font;            /* UTF-16BE text; font 1: only what the 6WB draws */",
+             "    unsigned short area, distance, unit, street, plane, twin;",
              "    struct pn_arrow arrows[PN_ARROW_COUNT];", "};", "",
              "static const struct pn_profile pn_profiles[PN_PROFILE_COUNT] = {"]
+    glyphs = ["/* What the 6WB text font draws: code point ranges (first, last), see nbte.nav.WB_GLYPHS. */",
+              "#define PN_WB_GLYPH_RANGES %d" % len(WB_GLYPHS),
+              "static const unsigned short pn_wb_glyphs[PN_WB_GLYPH_RANGES][2] = {"]
+    pairs = ["{0x%X, 0x%X}" % pair for pair in WB_GLYPHS]
+    glyphs += ["    " + ", ".join(pairs[i:i + 6]) + "," for i in range(0, len(pairs), 6)] + ["};", ""]
     for profile in PROFILES.values():
-        lines.append('    { "%s", %d, %d, 0x%X, 0x%X, 0x%X, 0x%X, 0x%X, {' % (
-            profile.name, profile.instance, profile.encode is _utf16, profile.area, profile.distance, profile.unit,
-            profile.plane, profile.twin))
+        lines.append('    { "%s", %d, %d, 0x%X, 0x%X, 0x%X, 0x%X, 0x%X, 0x%X, {' % (
+            profile.name, profile.instance, profile.encode is _wb16, profile.area, profile.distance, profile.unit,
+            profile.street, profile.plane, profile.twin))
         for name in names:
             points = profile.transform(ARROWS[name])
             lines.append("        { %d, { %s } }," % (len(points), ", ".join("{%d, %d}" % point for point in points)))
         lines.append("    } },")
-    lines += ["};", "", "/* Profiles of a target, by index into pn_profiles; -1 ends the list. */",
+    lines += ["};", ""] + glyphs + ["/* Profiles of a target, by index into pn_profiles; -1 ends the list. */",
               "struct pn_target { const char *name; signed char profiles[PN_PROFILE_COUNT + 1]; };",
               "static const struct pn_target pn_targets[] = {"]
     order = list(PROFILES)

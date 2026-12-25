@@ -5,11 +5,9 @@ Shapes are signed distance functions (negative inside); an outline is drawn wher
 width, anti-aliased. Pure stdlib.
 
     icon_png("globe")              PNG bytes of a 48 x 48 icon for an <imageIdModel> of a menu row
-    icon_png("weather", swap_rb=True)
     NAMES                          the icons this module draws
 
-Our own drawings, not BMW artwork. The HMI plugin image path shows red and blue exchanged; the icons are white, so
-`swap_rb` only matters for coloured variants.
+Our own drawings, not BMW artwork.
 """
 import math
 
@@ -93,7 +91,25 @@ def apps(x, y):
     return max(outline(rounded_square(x, y, cx, cy, 7.5, 2.5)) for cx in (15.0, 33.0) for cy in (15.0, 33.0))
 
 
-NAMES = {"apps": apps, "globe": globe, "weather": weather}
+def installer(x, y):
+    """An arrow down into an open tray: the usual sign for getting and installing something."""
+    arrow = min(segment(x, y, 24.0, 7.0, 24.0, 29.0),          # shaft
+                segment(x, y, 15.0, 20.5, 24.0, 29.5),         # head, left
+                segment(x, y, 33.0, 20.5, 24.0, 29.5))         # head, right
+    tray = min(segment(x, y, 8.0, 27.0, 8.0, 39.0),            # tray: two sides and the floor
+               segment(x, y, 40.0, 27.0, 40.0, 39.0),
+               segment(x, y, 8.0, 39.0, 40.0, 39.0))
+    return max(outline(arrow), outline(tray))
+
+
+def palette(x, y):
+    """A painter's palette: a round board with a bite at the lower right and four dabs of paint."""
+    board = max(circle(x, y, 24.0, 24.0, 18.5), -circle(x, y, 36.0, 36.0, 9.0))
+    dabs = [circle(x, y, cx, cy, 1.4) for cx, cy in ((13.5, 26.0), (17.5, 16.5), (27.0, 13.5), (35.0, 20.0))]
+    return max(outline(d) for d in dabs + [board])
+
+
+NAMES = {"apps": apps, "globe": globe, "installer": installer, "palette": palette, "weather": weather}
 
 
 def render(name, size=SIZE):
@@ -106,11 +122,9 @@ def render(name, size=SIZE):
              for x in range(size)] for y in range(size)]
 
 
-def icon_png(name, size=SIZE, colour=COLOUR, swap_rb=False):
+def icon_png(name, size=SIZE, colour=COLOUR):
     """PNG bytes of the named icon in `colour` on transparent background."""
     r, g, b = colour
-    if swap_rb:
-        r, b = b, r
     pixels = bytearray()
     for row in render(name, size):
         for ink in row:

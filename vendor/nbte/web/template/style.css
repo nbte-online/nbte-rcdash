@@ -1,0 +1,6 @@
+body { margin: 0; background: #000; color: #fff; font: 32px sans-serif; }
+main { padding: 32px 48px; }
+p { margin: 0 0 20px; }
+#speed { font-size: 96px; }
+button { font: inherit; color: inherit; background: #333; border: 3px solid #666; padding: 12px 28px; }
+button:focus { border-color: #ff9d00; outline: none; }

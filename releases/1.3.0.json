@@ -1,0 +1,14 @@
+{
+  "name": "RCDash",
+  "version": "1.3.0",
+  "sha256": "692e177d661d231df37d3e6983462d80bbdfc22752d7d8aa3f719ee7e9721211",
+  "bytes": 40828,
+  "files": 6,
+  "released": "2026-12-16",
+  "notes": [
+    "Owner settings kept across restarts and updates"
+  ],
+  "requires": [
+    "apps-menu"
+  ]
+}

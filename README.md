@@ -1,15 +1,20 @@
-# nbte-rcdash
+# RCDash
 
-RCDash: RaceChrono data on the iDrive screen.
+## Status (2026-12-20)
 
-Українською: [README.uk.md](README.uk.md)
+- Emulator only (1.2.0): the screen in all six receiver states. Not yet run on a car.
 
-![The app in the emulator](screenshot.png)
+## What it does
 
-Part of [nbte.online](https://nbte.online), apps and an app installer for BMW head units NBT Evo (ID5/ID6). Opening SSH on the unit is the owner's job: nothing here bypasses BMW signatures or makes or patches FSC codes, and every write to the unit keeps a backup first.
+[Українська](README.uk.md)
 
-Built with [nbte-sdk](https://github.com/nbte-online/nbte-sdk); developer tools: [nbte-devtools](https://github.com/nbte-online/nbte-devtools); test without a car: [nbte-emulator](https://github.com/nbte-online/nbte-emulator).
+RCDash reads optional settings from `/var/opt/rcdash/rcdash.conf`, one per line.
+Use `serial=auto`, `serial=none` or a device path, and `udp_port=50010` (0 disables UDP).
 
-## Licence
+When the HMI plugin locates the server, it copies the old plugin-folder file if the saved file is missing.
+Start the updated plugin once before replacing its folder again. The saved copy takes priority and survives
+HMI restarts, reboots and plugin updates. A manual server launch can override the file with `--conf FILE`.
 
-PolyForm Noncommercial 1.0.0 (see LICENSE.md): free for personal, hobby, research and other noncommercial use. Commercial use needs a separate licence: dev@nbte.online. The SDK copy in `vendor/nbte` is MIT ([nbte-sdk](https://github.com/nbte-online/nbte-sdk)).
+## Contact
+
+Questions, ideas, bug reports: info@nbte.online. Install the apps on your car: [nbte.online](https://nbte.online).

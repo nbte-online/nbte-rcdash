@@ -4,6 +4,7 @@
 Without a car, phone or ESP32 this drives the whole receiving chain: rcdash-qnx -> screen.txt -> RCDash screen.
 
   python3 rcdash_sim.py --udp 127.0.0.1:50010            UDP (emulator with a udp hostfwd, or a host build)
+  python3 rcdash_sim.py --emulator                       the running emulator: opens the UDP way into the guest itself
   python3 rcdash_sim.py --serial /dev/cu.usbserial-XXXX  an FTDI USB-UART cable into the head unit's USB
                                                         (sim on a laptop instead of the ESP32; 57600 baud)
   python3 rcdash_sim.py --stdout                         just print the lines
@@ -11,11 +12,14 @@ Without a car, phone or ESP32 this drives the whole receiving chain: rcdash-qnx 
 Options: --rate 10 (lines/s), --lap 80 (lap length in s), --laps 0 (0 = forever), --waiting 2 (s of "ble=0" first)
 """
 import argparse
+import contextlib
 import math
 import os
 import socket
 import sys
 import time
+
+UDP_PORT = 50010                                      # udp_port of rcdash.conf, the default
 
 
 def checksum(body):
@@ -78,6 +82,22 @@ class Track:
         }
 
 
+@contextlib.contextmanager
+def emulator_udp():
+    """While open, 127.0.0.1:UDP_PORT on this computer leads to the RCDash server in the emulator guest."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vendor"))
+    from nbte.emu import guest, qmp, runs
+    monitor = runs.require(runs.head_unit_run(), "head unit") / "qmp.sock"
+    host_side = "udp:127.0.0.1:%d" % UDP_PORT
+    said = qmp.hmp(monitor, "hostfwd_add %s %s-%s:%d" % (guest.NETDEV, host_side, guest.GUEST_ADDRESS, UDP_PORT))
+    if said.strip():
+        raise SystemExit("the emulator did not open UDP port %d: %s" % (UDP_PORT, said.strip()))
+    try:
+        yield "127.0.0.1:%d" % UDP_PORT
+    finally:
+        qmp.hmp(monitor, "hostfwd_remove %s %s" % (guest.NETDEV, host_side))
+
+
 def open_sink(args):
     if args.udp:
         host, _, port = args.udp.rpartition(":")
@@ -100,6 +120,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--udp", help="host:port")
+    g.add_argument("--emulator", action="store_true", help="the RCDash server in the running emulator")
     g.add_argument("--serial", help="tty path (FTDI USB-UART cable)")
     g.add_argument("--stdout", action="store_true")
     ap.add_argument("--rate", type=float, default=10.0)
@@ -108,8 +129,12 @@ def main():
     ap.add_argument("--waiting", type=float, default=2.0, help="seconds of ESP32-alive-but-no-RaceChrono first")
     ap.add_argument("--speedup", type=float, default=1.0, help="run the clock faster (tests)")
     args = ap.parse_args()
+    with emulator_udp() if args.emulator else contextlib.nullcontext(args.udp) as args.udp:
+        send_laps(args, open_sink(args))
 
-    send = open_sink(args)
+
+def send_laps(args, send):
+    """Sends one line per period until the asked number of laps is over."""
     track = Track(args.lap)
     t0 = time.time()
     period = 1.0 / args.rate
